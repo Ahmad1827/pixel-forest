@@ -69,17 +69,23 @@ class Lighting:
         fade = 1.0 - 0.35 * (self.yy / H)
         return shafts * fade * 1.25
 
-    def _clear_val(self, world, cx, cy):
-        k = (cx, cy)
+    def _clear_val(self, world, cx, cy, lit=False):
+        k = (cx, cy, lit)
         v = self.clear_cache.get(k)
         if v is None:
-            v = world.clearing(cx * CELL + CELL / 2, cy * CELL + CELL / 2)
+            x, y = cx * CELL + CELL / 2, cy * CELL + CELL / 2
+            v = world.clearing(x, y)
+            if lit:
+                # sun comes from the upper left, so trees standing behind (above) the
+                # meadow catch light well beyond its edge; trees below stay shaded
+                v = max(v, 0.85 * world.clearing(x + 10, y + 22), 0.6 * world.clearing(x + 22, y + 50),
+                        0.35 * world.clearing(x + 34, y + 84))
             if len(self.clear_cache) > 60000:
                 self.clear_cache.clear()
             self.clear_cache[k] = v
         return v
 
-    def _canopy(self, world, cam_x, cam_y):
+    def _canopy(self, world, cam_x, cam_y, lit=False):
         """Light level from canopy: -1.6 deep forest .. +0.9 open clearing, bilinear upsampled."""
         cx0 = int(cam_x // CELL) - 1
         cy0 = int(cam_y // CELL) - 1
@@ -88,7 +94,7 @@ class Lighting:
         g = np.empty((gw, gh), np.float32)
         for i in range(gw):
             for j in range(gh):
-                g[i, j] = self._clear_val(world, cx0 + i, cy0 + j)
+                g[i, j] = self._clear_val(world, cx0 + i, cy0 + j, lit)
         # bilinear sample at pixel centres
         fx = (self.xx + cam_x) / CELL - 0.5 - cx0
         fy = (self.yy + cam_y) / CELL - 0.5 - cy0
@@ -121,7 +127,7 @@ class Lighting:
 
     # ---------------------------------------------------------------- apply
     def apply(self, surf, world, cam_x, cam_y, t, ground_only_mask=None):
-        light = self.clearing_field(world, cam_x, cam_y) * 1.5 - 0.9 + self._rays(cam_x, cam_y, t) + self.vignette
+        light = self._canopy(world, cam_x, cam_y, True) * 2.6 - 1.5 + self._rays(cam_x, cam_y, t) + self.vignette
         # dithered integer ramp steps
         step = np.floor(light + self.bayer).astype(np.int32)
 

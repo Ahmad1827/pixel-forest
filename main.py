@@ -1,6 +1,6 @@
 """Pixel Forest — walk forever through a sunlit pixel pine forest.
 
-WASD / arrows to walk. F11 fullscreen. F12 screenshot. Esc quits.
+A/D or left/right arrows to walk. F11 fullscreen. F12 screenshot. Esc quits.
 """
 import os
 import sys
@@ -25,53 +25,31 @@ class DemoKeys:
     """Fake key state for the automated screenshot run (PF_DEMO=1)."""
     def __init__(self, t):
         phase = int(t / 3) % 4
-        self.down = {0: {pygame.K_d}, 1: {pygame.K_s, pygame.K_d}, 2: {pygame.K_w}, 3: {pygame.K_a, pygame.K_s}}[phase]
+        self.down = {0: {pygame.K_d}, 1: {pygame.K_d}, 2: set(), 3: {pygame.K_a}}[phase]
 
     def __getitem__(self, k):
         return k in self.down
 
 
 class Player:
-    def __init__(self, x, y):
-        self.x, self.y = x, y
-        self.dir = "down"
+    """The boy only walks left/right; his feet follow the meadow path."""
+    def __init__(self, x, world):
+        self.x = x
+        self.y = world.path_y(x)
+        self.dir = "right"
         self.anim = 0.0
         self.moving = False
 
     def update(self, dt, keys, world):
         dx = (keys[pygame.K_d] or keys[pygame.K_RIGHT]) - (keys[pygame.K_a] or keys[pygame.K_LEFT])
-        dy = (keys[pygame.K_s] or keys[pygame.K_DOWN]) - (keys[pygame.K_w] or keys[pygame.K_UP])
-        self.moving = bool(dx or dy)
-        if not self.moving:
-            self.anim = 0.0
-            return
-        if dx and dy:
-            dx *= 0.7071; dy *= 0.7071
-        if abs(dx) > abs(dy):
+        self.moving = bool(dx)
+        if self.moving:
             self.dir = "right" if dx > 0 else "left"
+            self.x += dx * SPEED * dt
+            self.anim += dt * ANIM_FPS
         else:
-            self.dir = "down" if dy > 0 else "up"
-        nx = self.x + dx * SPEED * dt
-        ny = self.y + dy * SPEED * dt
-        # slide along trunks
-        if not world.blocked(nx, self.y):
-            self.x = nx
-        if not world.blocked(self.x, ny):
-            self.y = ny
-        self.anim += dt * ANIM_FPS
-
-
-def find_start(world):
-    """Spawn on the edge of a clearing near the origin."""
-    best = (0, 0)
-    for r in range(0, 4000, 32):
-        for i in range(16):
-            import math
-            a = i / 16 * math.tau
-            x, y = math.cos(a) * r, math.sin(a) * r
-            if world.clearing(x, y) > 0.7 and not world.blocked(x, y):
-                return x, y
-    return best
+            self.anim = 0.0
+        self.y = world.path_y(self.x)
 
 
 def main():
@@ -91,10 +69,10 @@ def main():
 
     seed = int(sys.argv[1]) if len(sys.argv) > 1 else random.randrange(1 << 30)
     world = World(seed)
-    px, py = find_start(world)
-    player = Player(px, py)
-    cam = Camera(px - W / 2, py - H / 2)
-    cam.snap(px, py)
+    player = Player(0.0, world)
+    cam = Camera(0.0, 0.0)
+    cam.snap(player.x, player.y)
+    fg = sprites.build_foreground()
     light = Lighting()
     ground_layers = [pygame.Surface((W, H), 0, 32) for _ in range(3)]
 
@@ -147,6 +125,13 @@ def main():
         draw.sort(key=lambda d: d[0])
         for _, img, x, y in draw:
             canvas.blit(img, (x - cx, y - cy))
+
+        # foreground silhouettes, closer to the viewer => faster parallax
+        par = 1.3
+        fx0 = cx * par
+        for (x, v) in world.foreground_in(fx0 - 120, fx0 + W + 120):
+            img = fg[v % len(fg)]
+            canvas.blit(img, (int(x - fx0) - img.get_width() // 2, H + 18 - img.get_height()))
 
         light.apply(canvas, world, cx, cy, t)
 
