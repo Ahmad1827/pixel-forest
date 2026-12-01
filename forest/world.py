@@ -84,7 +84,7 @@ class World:
     # ---- fields -------------------------------------------------------
     def clearing(self, x, y):
         """0 = deep forest, 1 = open clearing; smooth."""
-        n = fbm(self.seed, x / 420.0, y / 420.0, 3, salt=101)
+        n = fbm(self.seed, x / 320.0, y / 320.0, 3, salt=101)
         # fbm clusters near 0.5; steep smoothstep gives crisp-ish clearings
         return _smoothstep(0.50, 0.64, n)
 

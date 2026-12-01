@@ -66,8 +66,8 @@ class Lighting:
         # a few band frequencies mixed => irregular shaft widths
         b = (np.sin(u * 0.021) * 0.55 + np.sin(u * 0.047 + 1.3) * 0.3 + np.sin(u * 0.009 + 4.0) * 0.4)
         shafts = np.clip((b - 0.35) * 2.2, 0, 1.0)
-        fade = 1.0 - 0.4 * (self.yy / H)
-        return shafts * fade * 1.3
+        fade = 1.0 - 0.35 * (self.yy / H)
+        return shafts * fade * 1.25
 
     def _clear_val(self, world, cx, cy):
         k = (cx, cy)
@@ -98,12 +98,30 @@ class Lighting:
         ty = np.clip(fy - iy, 0, 1)
         a = g[ix, iy] * (1 - tx) + g[ix + 1, iy] * tx
         b = g[ix, iy + 1] * (1 - tx) + g[ix + 1, iy + 1] * tx
-        c = a * (1 - ty) + b * ty
-        return c * 2.5 - 1.6
+        return a * (1 - ty) + b * ty
+
+    def clearing_field(self, world, cam_x, cam_y):
+        """Per-pixel clearing value (0..1) for this frame, cached by camera position."""
+        key = (cam_x, cam_y)
+        if getattr(self, "_cf_key", None) != key:
+            self._cf_key = key
+            self._cf = self._canopy(world, cam_x, cam_y)
+        return self._cf
+
+    def ground_mix(self, layers, world, cam_x, cam_y, target):
+        """Blend ground layers [forest, grass, meadow] per pixel with ordered dithering."""
+        c = self.clearing_field(world, cam_x, cam_y)
+        # world-anchored bayer so the dither pattern doesn't crawl when the camera moves
+        b = np.roll(np.roll(self.bayer, -(cam_x % 4), 0), -(cam_y % 4), 1) - 0.5
+        v = c + b * 0.3
+        f, g, m = (pygame.surfarray.pixels2d(l) for l in layers)
+        out = pygame.surfarray.pixels2d(target)
+        out[...] = np.where(v < 0.3, f, np.where(v < 0.72, g, m))
+        del f, g, m, out
 
     # ---------------------------------------------------------------- apply
     def apply(self, surf, world, cam_x, cam_y, t, ground_only_mask=None):
-        light = self._canopy(world, cam_x, cam_y) + self._rays(cam_x, cam_y, t) + self.vignette
+        light = self.clearing_field(world, cam_x, cam_y) * 1.5 - 0.9 + self._rays(cam_x, cam_y, t) + self.vignette
         # dithered integer ramp steps
         step = np.floor(light + self.bayer).astype(np.int32)
 
