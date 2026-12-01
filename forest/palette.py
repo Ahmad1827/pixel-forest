@@ -19,3 +19,14 @@ SKIN       = (236, 182, 140)
 HAIR       = (70, 44, 30)
 
 RAMP = [INK, DEEP, DARK, MID, LEAF, LIGHT, SUN, GLOW]
+
+# Ramps used by lighting: light/shade moves a colour up/down its own ramp.
+# Colours not in any ramp (skin, flowers...) only darken via the green ramp's INK at the extremes.
+RAMPS = [
+    RAMP,
+    [INK, TRUNK, TRUNK_LIT],
+    [INK, SHIRT_DARK, SHIRT],
+    [INK, PANTS],
+    [HAIR, SKIN],
+    [LIGHT, SUN, FLOWER],
+]
