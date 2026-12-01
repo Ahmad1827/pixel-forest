@@ -1,4 +1,5 @@
 """Procedural pixel sprites. Hard pixels only, colours from forest.palette."""
+import math
 import random
 
 import pygame
@@ -18,66 +19,74 @@ def _px(s, x, y, c):
 
 
 # ---------------------------------------------------------------- trees
-# sun is upper-left: left/top lit, right/bottom dark
-_TREE_RAMP = [P.SUN, P.LEAF, P.MID, P.DARK, P.DEEP]
+# front-facing drooping pines, sun upper-left: left lit, right dark.
 
-
-def _shade(v, x, y):
-    """v in ~[0,1] (0 lit .. 1 dark) -> palette colour, checker dither at band borders."""
-    n = len(_TREE_RAMP)
+def _pick(ramp, v, x, y):
+    """v 0 (lit) .. 1 (dark) -> ramp colour with checker dither between bands."""
+    n = len(ramp)
     f = min(max(v, 0.0), 0.999) * (n - 1)
     i = int(f)
-    frac = f - i
-    if frac > 0.62 and (x + y) % 2 == 0:
+    if (f - i) > 0.5 and (x + y) % 2 == 0:
         i += 1
-    elif frac > 0.38 and (x + y) % 2 == 0 and frac < 0.62:
+    elif (f - i) > 0.3 and (x + y) % 2 == 0 and (x // 2) % 2 == 0:
         i += 1
-    return _TREE_RAMP[min(i, n - 1)]
+    return ramp[min(i, n - 1)]
 
 
-def _tree(w, h, tiers, trunk_h, seed):
+def _pine(w, h, tiers, trunk_h, seed, ramp, speckle):
     rng = random.Random(seed)
     s = _surf(w, h)
     cx = w // 2
-    # trunk
-    for y in range(h - trunk_h, h):
-        for x in range(cx - 2, cx + 2):
-            _px(s, x, y, P.TRUNK_LIT if x == cx - 2 else P.TRUNK)
-    _px(s, cx - 1, h - 1, P.INK)
-    _px(s, cx, h - 1, P.INK)
-    fh = h - trunk_h + 3  # foliage height (tucks over trunk top)
-    step = fh / (tiers + 1)
+    fh = h - trunk_h
+    step = fh / (tiers + 0.9)
+    droop = max(2, int(step * 0.4))
+    if trunk_h:
+        for y in range(fh - droop - 2, h):
+            for x in range(cx - 1, cx + 2):
+                _px(s, x, y, ramp[-1] if x > cx - 1 else ramp[-2])
     for i in range(tiers):
         y0 = int(i * step)
-        y1 = min(fh - 1, int(y0 + step * 2))
-        hw = (w / 2 - 1) * (0.5 + 0.5 * (i + 1) / tiers)
-        for y in range(y0, y1 + 1):
-            t = (y - y0) / max(1, y1 - y0)
-            half = max(0.6, hw * t)
-            # ragged outline
-            half += rng.choice((-1, 0, 0, 1)) * 0.7 if t > 0.3 else 0
-            if y == y1:
-                half -= 1.5
-            lo, hi = int(round(cx - half)), int(round(cx + half))
-            for x in range(lo, hi + 1):
-                u = (x - cx) / max(1.0, half)  # -1 left .. 1 right
-                v = 0.5 + 0.38 * u + 0.30 * (t - 0.4) + 0.1 * (i / tiers - 0.5)
-                if x in (lo, hi) and u > 0.5:
-                    v += 0.2
-                if y == y1 - 1 or y == y1:
-                    v += 0.25
-                if rng.random() < 0.06:
-                    v += 0.18 * rng.choice((-1, 1))
-                _px(s, x, y, _shade(v - 0.05, x, y))
-        # dark underside shadow row beneath tier
-    # sunlit tip
-    _px(s, cx, 0, P.SUN)
+        y1 = int(y0 + step * 1.55)
+        if i == tiers - 1:
+            y1 = fh - droop - 1
+        hw = (w / 2 - 1) * (0.38 + 0.62 * (i + 1) / tiers)
+        waist = 0.3 if i else 0.0
+        for x in range(int(cx - hw), int(cx + hw) + 1):
+            u = (x - cx) / hw
+            au = abs(u)
+            if i == 0:
+                top = y0 + au * (y1 - y0) * 0.9
+            else:
+                top = y0 + max(0.0, au - waist) / (1 - waist) * (y1 - y0) * 0.45
+            bot = y1 + droop * au ** 1.4 + (rng.choice((0, 1, 2, 3)) if au > 0.3 and x % 2 == 0 else rng.choice((0, 1)))
+            for y in range(int(top), int(bot) + 1):
+                t = (y - top) / max(1.0, (bot - top))
+                v = 0.30 + 0.38 * u + 0.30 * t
+                if y >= bot - 1:
+                    v += 0.3
+                elif y <= top + 1 and i:
+                    v -= 0.12
+                if rng.random() < 0.05:
+                    v += 0.2 * rng.choice((-1, 1))
+                _px(s, x, y, _pick(ramp, v, x, y))
+            if speckle and u < -0.15 and rng.random() < 0.6:
+                _px(s, x - rng.choice((0, 0, 1)), int(top) + rng.randrange(0, 4), speckle[rng.randrange(len(speckle))])
+    if speckle:
+        _px(s, cx, 0, speckle[-1])
     return s
 
 
 def build_trees():
-    specs = [(28, 46, 3, 7, 1), (34, 58, 4, 8, 2), (26, 40, 3, 6, 3), (38, 64, 4, 9, 4)]
-    return [_tree(*sp) for sp in specs]
+    ramp = [P.LIGHT, P.LEAF, P.MID, P.DARK]
+    sp = [P.LIGHT, P.SUN]
+    specs = [(26, 46, 4, 5, 1), (32, 58, 5, 6, 2), (38, 68, 6, 7, 3), (44, 80, 6, 8, 4)]
+    return [_pine(w, h, n, tr, sd, ramp, sp) for (w, h, n, tr, sd) in specs]
+
+
+def build_foreground():
+    ramp = [P.DEEP, P.DEEP, P.INK]
+    specs = [(54, 76, 6, 0, 11), (70, 100, 7, 0, 12), (84, 120, 8, 0, 13)]
+    return [_pine(w, h, n, tr, sd, ramp, None) for (w, h, n, tr, sd) in specs]
 
 
 # --------------------------------------------------------------- ground
@@ -151,7 +160,7 @@ def _edge_shifted(e):
 
 
 # ------------------------------------------------------------------ boy
-W, H = 10, 16
+W, H = 8, 14
 
 
 def _rect(s, x, y, w, h, c):
@@ -160,73 +169,41 @@ def _rect(s, x, y, w, h, c):
             _px(s, xx, yy, c)
 
 
-def _boy_front(frame, back):
-    s = _surf(W, H)
-    bob = 1 if frame == 2 else 0
-    # legs
-    ll = 5 if frame == 1 else 4
-    rl = 5 if frame == 3 else 4
-    if bob:
-        ll = rl = 6
-    _rect(s, 3, 16 - ll, 2, ll, P.PANTS)
-    _rect(s, 5, 16 - rl, 2, rl, P.PANTS)
-    top = 0 - bob
-    # head + hair
-    _rect(s, 2, top + 1, 6, 5, P.SKIN)
-    _rect(s, 2, top, 6, 2, P.HAIR)
-    _px(s, 2, top + 2, P.HAIR)
-    _px(s, 7, top + 2, P.HAIR)
-    if back:
-        _rect(s, 2, top, 6, 5, P.HAIR)
-        _rect(s, 3, top + 5, 4, 1, P.SKIN)
-    else:
-        _px(s, 3, top + 3, P.INK)
-        _px(s, 6, top + 3, P.INK)
-    # torso + arms
-    _rect(s, 2, top + 6, 6, 5, P.SHIRT)
-    _rect(s, 2, top + 10, 6, 1, P.SHIRT_DARK)
-    _rect(s, 6, top + 6, 2, 4, P.SHIRT_DARK)
-    swing = {1: (0, 1), 3: (1, 0)}.get(frame, (0, 0))
-    _rect(s, 1, top + 7 + swing[0], 1, 3, P.SHIRT)
-    _rect(s, 8, top + 7 + swing[1], 1, 3, P.SHIRT_DARK)
-    _px(s, 1, top + 10 + swing[0], P.SKIN)
-    _px(s, 8, top + 10 + swing[1], P.SKIN)
-    _rect(s, 3, 11 - bob - 0, 4, 1, P.PANTS)
-    return s
-
-
 def _boy_side(frame):
-    """Facing right."""
+    """Facing right. frame 0 standing, 1..6 walk cycle."""
     s = _surf(W, H)
-    bob = 1 if frame in (1, 3) else 0
-    top = -bob if frame == 2 else 0
-    # legs: (back leg x, front leg x) strides
-    stride = {0: (0, 0), 1: (-2, 1), 2: (0, 0), 3: (1, -2)}[frame]
-    for off, c in ((stride[0], P.PANTS), (stride[1], P.PANTS)):
-        for y in range(11, 16):
-            xx = 4 + off * (y - 10) // 5 if off else 4
-            _rect(s, xx, y, 2, 1, c)
-    _rect(s, 3, 10 + top, 5, 1 + (-top), P.PANTS)
-    # head
-    _rect(s, 3, top + 1, 5, 5, P.SKIN)
-    _rect(s, 2, top, 6, 2, P.HAIR)
-    _rect(s, 2, top + 2, 3, 3, P.HAIR)
-    _px(s, 6, top + 3, P.INK)
+    if frame == 0:
+        stride, bob, swing = 0, 0, 0
+    else:
+        ph = (frame - 1) / 6 * 2 * math.pi
+        stride = round(2 * math.sin(ph))
+        swing = round(math.sin(ph))
+        bob = 1 if abs(stride) < 1 else 0
+    top = -bob
+    # legs: back leg and front leg, foot offset by stride
+    for k, off in enumerate((stride, -stride)):
+        col = P.PANTS if k else P.INK
+        for y in range(9, 14):
+            xx = 3 + round(off * (y - 8) / 5)
+            _rect(s, xx, y - bob if False else y, 2, 1, col)
+    _rect(s, 2, 8 + top, 4, 2, P.PANTS)
+    # head: hair, skin face
+    _rect(s, 3, top + 1, 4, 4, P.SKIN)
+    _rect(s, 2, top, 5, 2, P.HAIR)
+    _rect(s, 2, top + 2, 2, 2, P.HAIR)
+    _px(s, 5, top + 3, P.INK)
     # torso
-    _rect(s, 3, top + 6, 5, 4, P.SHIRT)
-    _rect(s, 3, top + 9, 5, 1, P.SHIRT_DARK)
-    # arm swings
-    ax = {0: 5, 1: 3, 2: 5, 3: 6}[frame]
-    _rect(s, ax, top + 7, 2, 3, P.SHIRT_DARK)
-    _px(s, ax, top + 10, P.SKIN)
+    _rect(s, 2, top + 5, 4, 4, P.SHIRT)
+    _rect(s, 2, top + 8, 4, 1, P.SHIRT_DARK)
+    # arm
+    _rect(s, 3 + swing, top + 5, 2, 3, P.SHIRT_DARK)
+    _px(s, 3 + swing, top + 8, P.SKIN)
     return s
 
 
 def build_boy():
-    out = {"down": [], "up": [], "right": [], "left": []}
-    for f in range(4):
-        out["down"].append(_boy_front(f, False))
-        out["up"].append(_boy_front(f, True))
+    out = {"left": [], "right": []}
+    for f in range(7):
         r = _boy_side(f)
         out["right"].append(r)
         out["left"].append(pygame.transform.flip(r, True, False))

@@ -1,8 +1,8 @@
 """Strict green/yellow forest palette. All art must use only these colours."""
 # darkest -> brightest greens
-INK        = (14, 28, 22)     # deepest shadow / outlines
-DEEP       = (22, 48, 34)     # canopy shade
-DARK       = (33, 72, 44)     # dark pine
+INK        = (10, 26, 28)     # deepest shadow / outlines
+DEEP       = (16, 44, 42)     # canopy shade
+DARK       = (26, 66, 50)     # dark pine
 MID        = (52, 104, 52)    # mid pine
 LEAF       = (84, 140, 56)    # lit pine
 LIGHT      = (132, 178, 64)   # sunlit grass
