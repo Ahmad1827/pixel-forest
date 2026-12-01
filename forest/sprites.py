@@ -33,59 +33,76 @@ def _pick(ramp, v, x, y):
     return ramp[min(i, n - 1)]
 
 
-def _pine(w, h, tiers, trunk_h, seed, ramp, speckle):
+def _pine(w, h, tiers, trunk_h, seed, ramp, lit):
+    """Narrow spiky pine: sawtooth tiers with drooping branch tips.
+    ramp: 3 colours light->dark for the body; lit: (rim, speckle...) colours or None."""
     rng = random.Random(seed)
     s = _surf(w, h)
     cx = w // 2
     fh = h - trunk_h
-    step = fh / (tiers + 0.9)
-    droop = max(2, int(step * 0.4))
     if trunk_h:
-        for y in range(fh - droop - 2, h):
-            for x in range(cx - 1, cx + 2):
-                _px(s, x, y, ramp[-1] if x > cx - 1 else ramp[-2])
+        for y in range(fh - 3, h):
+            _px(s, cx - 1, y, ramp[-2])
+            _px(s, cx, y, ramp[-1])
+    step = (fh - 4) / (tiers + 0.7)
+    droop = max(2, int(step * 0.55))
     for i in range(tiers):
-        y0 = int(i * step)
-        y1 = int(y0 + step * 1.55)
+        y0 = int(3 + i * step)
+        y1 = int(y0 + step * 1.7)
         if i == tiers - 1:
             y1 = fh - droop - 1
-        hw = (w / 2 - 1) * (0.38 + 0.62 * (i + 1) / tiers)
-        waist = 0.3 if i else 0.0
-        for x in range(int(cx - hw), int(cx + hw) + 1):
-            u = (x - cx) / hw
-            au = abs(u)
-            if i == 0:
-                top = y0 + au * (y1 - y0) * 0.9
+        hw = (w / 2 - 0.5) * (0.28 + 0.72 * (i + 1) / tiers)
+        rows = {}
+        for y in range(y0, y1 + droop + 1):
+            t = min(1.0, (y - y0) / max(1, y1 - y0))
+            half = hw * ((0.3 if i else 0.0) + (0.7 if i else 1.0) * t)
+            half += (1.5 if y % 2 == 0 else 0.0) * t + rng.choice((0, 0, 1)) * t
+            if y > y1:  # drooping branch tips: only the outer edge continues down
+                k = (y - y1) / droop
+                inner = hw * (1 - 0.55 * k)
+                rows[y] = (inner, hw + 1.5)
             else:
-                top = y0 + max(0.0, au - waist) / (1 - waist) * (y1 - y0) * 0.45
-            bot = y1 + droop * au ** 1.4 + (rng.choice((0, 1, 2, 3)) if au > 0.3 and x % 2 == 0 else rng.choice((0, 1)))
-            for y in range(int(top), int(bot) + 1):
-                t = (y - top) / max(1.0, (bot - top))
-                v = 0.30 + 0.38 * u + 0.30 * t
-                if y >= bot - 1:
-                    v += 0.3
-                elif y <= top + 1 and i:
-                    v -= 0.12
-                if rng.random() < 0.05:
+                rows[y] = (0.0, half)
+        for y, (inner, half) in rows.items():
+            lo, hi = int(round(cx - half)), int(round(cx + half))
+            for x in range(lo, hi + 1):
+                if abs(x - cx) < inner and y > y1:
+                    continue
+                u = (x - cx) / max(1.0, half)
+                t = (y - y0) / max(1.0, (y1 + droop - y0))
+                v = 0.72 + 0.25 * u + 0.35 * (t - 0.3)
+                if y >= y1 + droop - 1 or (y > y1 and abs(x - cx) >= inner):
+                    v += 0.25
+                if rng.random() < 0.06:
                     v += 0.2 * rng.choice((-1, 1))
-                _px(s, x, y, _pick(ramp, v, x, y))
-            if speckle and u < -0.15 and rng.random() < 0.6:
-                _px(s, x - rng.choice((0, 0, 1)), int(top) + rng.randrange(0, 4), speckle[rng.randrange(len(speckle))])
-    if speckle:
-        _px(s, cx, 0, speckle[-1])
+                col = _pick(ramp, v, x, y)
+                if lit and x <= lo + 1 and y < y1 + 1:
+                    if rng.random() < 0.7:
+                        col = lit[0]
+                    elif rng.random() < 0.5:
+                        col = lit[1]
+                _px(s, x, y, col)
+            if lit and y == y0 + 1 and i:
+                _px(s, lo - 1, y + 1, lit[1])
+    # pointed top
+    for k in range(4):
+        _px(s, cx, k, ramp[min(k // 2, len(ramp) - 1)])
+    if lit:
+        _px(s, cx - 1, 3, lit[0])
+        _px(s, cx, 0, lit[1])
     return s
 
 
 def build_trees():
-    ramp = [P.LIGHT, P.LEAF, P.MID, P.DARK]
-    sp = [P.LIGHT, P.SUN]
-    specs = [(26, 46, 4, 5, 1), (32, 58, 5, 6, 2), (38, 68, 6, 7, 3), (44, 80, 6, 8, 4)]
-    return [_pine(w, h, n, tr, sd, ramp, sp) for (w, h, n, tr, sd) in specs]
+    ramp = [P.LEAF, P.MID, P.DARK]
+    lit = [P.LEAF, P.LIGHT]
+    specs = [(24, 48, 6, 2, 1), (28, 58, 7, 2, 2), (34, 68, 8, 2, 3), (40, 80, 9, 2, 4)]
+    return [_pine(w, h, n, tr, sd, ramp, lit) for (w, h, n, tr, sd) in specs]
 
 
 def build_foreground():
     ramp = [P.DEEP, P.DEEP, P.INK]
-    specs = [(54, 76, 6, 0, 11), (70, 100, 7, 0, 12), (84, 120, 8, 0, 13)]
+    specs = [(40, 76, 7, 0, 11), (52, 100, 9, 0, 12), (62, 120, 10, 0, 13)]
     return [_pine(w, h, n, tr, sd, ramp, None) for (w, h, n, tr, sd) in specs]
 
 
