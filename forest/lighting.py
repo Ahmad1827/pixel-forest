@@ -78,8 +78,8 @@ class Lighting:
             if lit:
                 # sun comes from the upper left, so trees standing behind (above) the
                 # meadow catch light well beyond its edge; trees below stay shaded
-                v = max(v, 0.85 * world.clearing(x + 10, y + 22), 0.6 * world.clearing(x + 22, y + 50),
-                        0.35 * world.clearing(x + 34, y + 84))
+                v = max(v, 0.95 * world.clearing(x + 10, y + 22), 0.8 * world.clearing(x + 22, y + 50),
+                        0.55 * world.clearing(x + 34, y + 84), 0.3 * world.clearing(x + 48, y + 120))
             if len(self.clear_cache) > 60000:
                 self.clear_cache.clear()
             self.clear_cache[k] = v
