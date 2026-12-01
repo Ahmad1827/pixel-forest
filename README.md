@@ -1,5 +1,7 @@
 # Pixel Forest
 
+![Pixel Forest: lying in the grass, walking, jumping and settling back down](docs/demo.gif)
+
 Desktop pixel-art game (Python 3.11 + pygame-ce + numpy). High-angle view of an endless pine forest:
 a sunny meadow runs diagonally down to the right through densely packed tiered pines, sunlight pours in
 from the top-left, and near-black foreground pines frame the bottom. The boy only walks left/right
