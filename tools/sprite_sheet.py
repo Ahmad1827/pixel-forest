@@ -8,34 +8,32 @@ import pygame
 
 from forest import palette as P, sprites
 
-S = 4
+S = 3
 pygame.init()
 pygame.display.set_mode((1, 1))
-trees, ground, boy = sprites.build_trees(), sprites.build_ground(), sprites.build_boy()
-fg = sprites.build_foreground()
-sheet = pygame.Surface((1300, 1000))
-sheet.fill(P.GLOW)
-x = 8
-for t in trees:
-    sheet.blit(pygame.transform.scale_by(t, S), (x, 8))
-    x += t.get_width() * S + 12
-y = 8 + 80 * S + 12
-x = 8
-for k in sorted(ground):
-    sheet.blit(pygame.transform.scale_by(ground[k], S), (x, y))
-    x += 16 * S + 6
-    if x > 1000:
-        x, y = 8, y + 16 * S + 6
-y += 16 * S + 14
+trees, boy, fg = sprites.build_trees(), sprites.build_boy(), sprites.build_foreground()
+sheet = pygame.Surface((1400, 1200))
+sheet.fill(P.BG)
+y = 6
+for row in [[k for k in sorted(trees) if k[0] == v and k[1] == sh] for v, sh in ((2, 0), (5, 1))]:
+    x = 6
+    for k in row:
+        sheet.blit(pygame.transform.scale_by(trees[k], S), (x, y))
+        x += trees[k].get_width() * S + 6
+    y += 94 * S + 8
+x = 6
 for d in ("left", "right"):
-    x = 8
     for f in boy[d]:
-        sheet.blit(pygame.transform.scale_by(f, S), (x, y))
-        x += 8 * S + 10
-    y += 14 * S + 6
-x = 8
+        sheet.blit(pygame.transform.scale_by(f, 5), (x, y))
+        x += f.get_width() * 5 + 8
+for k in ("lie_right", "lie_left"):
+    sheet.blit(pygame.transform.scale_by(boy[k], 5), (x, y + 30))
+    x += 16 * 5 + 10
+y += 80
+sheet.fill(P.M1, (0, y, 1400, 1200 - y))
+x = 6
 for f in fg:
-    sheet.blit(pygame.transform.scale_by(f, 2), (x, y + 10))
+    sheet.blit(pygame.transform.scale_by(f, 2), (x, y + 6))
     x += f.get_width() * 2 + 10
 pygame.image.save(sheet, os.path.join(os.path.dirname(os.path.abspath(__file__)), "sprite_sheet.png"))
 print("ok")

@@ -6,19 +6,21 @@ chunk that is dropped and regenerated later is identical.
 import math
 from bisect import bisect_left
 
-VIEW_W, VIEW_H = 384, 216
+VIEW_W, VIEW_H = 320, 180
 CHUNK = 128          # world pixels of x per chunk (chunks span all y)
-CELL_W, CELL_H = 14, 10   # tree jitter-grid cell (rows of trees)
+CELL_W, CELL_H = 17, 15   # tree jitter-grid cell (rows of trees)
 TILE = 16
 KEEP_RADIUS = 3      # chunks further than this (in x) from the camera are dropped
-NUM_VARIANTS = 4
-NUM_FG_VARIANTS = 3
-TREE_SPAN = 220      # trees exist within path_y +- TREE_SPAN
-PATH_AMP = 50.0
-FRINGE = 20.0        # clearing() falloff distance outside the band
-FG_CELL = 100        # foreground silhouette grid (spacing ~50-200)
-CAM_Y_FRAC = 0.5
-FRONT_GAP = 38.0     # extra clear ground below the band before front trees start
+NUM_VARIANTS = 6
+NUM_FG_VARIANTS = 4
+TREE_SPAN = 300      # trees exist within path_y +- TREE_SPAN
+SLOPE = 0.27         # the meadow runs diagonally down to the right
+PATH_AMP = 16.0      # gentle wobble on top of the slope
+FRINGE = 6.0         # sharp meadow edge above the band
+LOW_GRASS = 60.0     # grass fades to forest floor over this distance below the band
+FG_CELL = 58         # foreground silhouette grid
+CAM_Y_FRAC = 0.62
+FRONT_GAP = 125.0     # open (shaded) grass below the band before the lower forest starts
 
 _M = 0xFFFFFFFFFFFFFFFF
 
@@ -74,6 +76,11 @@ def fbm(seed, x, y, octaves=3, salt=0):
     return total / norm
 
 
+SUN_U = 1.3          # sunlight and shafts run along u = x - SUN_U * y
+SUN_PERIOD = 560.0   # a sunlit grove every ~this many u units
+SUN_U0 = -30.0       # puts the first grove in the top-left of the opening view
+
+
 class _Chunk:
     __slots__ = ("trees", "ys")
 
@@ -90,23 +97,26 @@ class World:
 
     # ---- path / band --------------------------------------------------
     def path_y(self, x):
-        """Centre line of the meadow band (smooth hills and slopes)."""
-        n = fbm(self.seed, x / 330.0, 0.5, 2, salt=11)
-        return (n - 0.5) * 2.0 * PATH_AMP * 2.6
+        """Centre line of the meadow band: a steady downhill diagonal with a soft wobble."""
+        n = fbm(self.seed, x / 260.0, 0.5, 2, salt=11)
+        return SLOPE * x + (n - 0.5) * 2.0 * PATH_AMP
 
     def half_width(self, x):
-        """~8px narrow trail in deep forest up to ~55px in sunny clearings."""
-        w = _smoothstep(0.40, 0.62, fbm(self.seed, x / 520.0, 3.5, 2, salt=23))
-        return 7.0 + 23.0 * w
+        """Half height of the sunny band (~14..24px)."""
+        w = fbm(self.seed, x / 300.0, 3.5, 2, salt=23)
+        return 9.0 + 9.0 * _smoothstep(0.3, 0.7, w)
 
     @staticmethod
     def _clear(dy, hw):
-        d = abs(dy) - hw
-        if d <= 0:
+        if -hw <= dy <= hw:
             return 1.0
-        if d >= FRINGE:
+        if dy < 0:
+            d = -dy - hw
+            return 0.0 if d >= FRINGE else 1.0 - _smooth(d / FRINGE)
+        d = dy - hw
+        if d >= LOW_GRASS:
             return 0.0
-        return 1.0 - _smooth(d / FRINGE)
+        return 0.5 * (1.0 - _smooth(d / LOW_GRASS))
 
     def clearing(self, x, y):
         """1 inside the band, smooth falloff over ~20px outside; 0 far away."""
@@ -123,15 +133,27 @@ class World:
             return "edge"
         return "forest"
 
+    # ---- sunlight -----------------------------------------------------
+    def sun_center(self, u):
+        """u-centre of the sunlit grove nearest to u."""
+        k = math.floor((u - SUN_U0) / SUN_PERIOD + 0.5)
+        return SUN_U0 + k * SUN_PERIOD + (_rand01(self.seed, k, 0, 41) - 0.5) * 120.0 * (k != 0)
+
+    def sun(self, x, y):
+        """0..1: how much the sunlit grove lights this spot."""
+        u = x - SUN_U * y
+        return 1.0 - _smoothstep(30.0, 110.0, abs(u - self.sun_center(u)))
+
     # ---- chunks -------------------------------------------------------
     def _make_chunk(self, cx):
         s = self.seed
         trees = []
         gx0 = cx * CHUNK // CELL_W
         gx1 = ((cx + 1) * CHUNK - 1) // CELL_W
-        rows = int(TREE_SPAN * 2 + PATH_AMP * 5.2) // CELL_H // 2 + 2
+        mid = int(SLOPE * (cx + 0.5) * CHUNK) // CELL_H
+        rows = int(TREE_SPAN + PATH_AMP * 2 + SLOPE * CHUNK) // CELL_H + 2
         for gx in range(gx0, gx1 + 1):
-            for gy in range(-rows, rows + 1):
+            for gy in range(mid - rows, mid + rows + 1):
                 x = gx * CELL_W + 3 + _rand01(s, gx, gy, 1) * (CELL_W - 6)
                 if not cx * CHUNK <= x < (cx + 1) * CHUNK:
                     continue
@@ -140,16 +162,32 @@ class World:
                 dy = y - py
                 if abs(dy) > TREE_SPAN:
                     continue
-                d = abs(dy) - hw
-                if dy > 0:
-                    d -= FRONT_GAP    # front trees stand lower so their crowns don't bury the path
-                if d <= 0:
-                    continue          # inside the band: no trees
-                dens = 0.75 + 0.25 * value_noise(s, x / 150.0, y / 150.0, 202)
-                p = 0.95 * dens * (0.12 + 0.88 * _smoothstep(0.0, 45.0, d))
+                dens = 0.8 + 0.2 * value_noise(s, x / 150.0, y / 150.0, 202)
+                if dy < 0:
+                    d = -dy - hw + 3      # back forest: packed right up to the meadow edge
+                    if d <= 0:
+                        continue
+                    p = dens * (0.75 - 0.35 * _smoothstep(10.0, 90.0, d))
+                    tone = 4.0 - d / 20.0
+                    size = 3.6 - d / 26.0          # perspective: far rows are smaller
+                else:
+                    d = dy - hw - FRONT_GAP
+                    if d <= -FRONT_GAP + 6:
+                        continue          # the sunny band itself stays open
+                    # open shaded grass with a few strays, then the dense lower forest
+                    p = 0.0 if d <= 0 else dens * (0.2 + 0.75 * _smoothstep(0.0, 30.0, d))
+                    tone = 2.2 - d / 50.0
+                    size = 5.5
                 if _rand01(s, gx, gy, 3) >= p:
                     continue
-                trees.append((int(x), int(y), int(_rand01(s, gx, gy, 4) * NUM_VARIANTS)))
+                sun = self.sun(x, y) * (1.0 if dy < 0 else 0.35)
+                tone += sun * 3.0 + (_rand01(s, gx, gy, 5) - 0.5) * 0.9
+                rim = 0
+                if sun > 0.35 and _rand01(s, gx, gy, 6) < 0.3:
+                    tone, rim = 1 + (_rand01(s, gx, gy, 7) < 0.4), 1   # backlit dark tree with a bright rim
+                tone = min(7, max(1, int(round(tone))))
+                v = min(NUM_VARIANTS - 1, max(0, int(size + (_rand01(s, gx, gy, 4) - 0.5) * 2.2)))
+                trees.append((int(x), int(y), v, tone, rim))
         return _Chunk(trees)
 
     def _chunk(self, cx):
@@ -187,24 +225,25 @@ class World:
         sorted by x. Place them yourself at the bottom with parallax."""
         out = []
         for g in range(math.floor(x0 / FG_CELL) - 1, math.floor(x1 / FG_CELL) + 2):
-            if _rand01(self.seed, g, 0, 31) >= 0.72:
+            if _rand01(self.seed, g, 0, 31) >= 0.85:
                 continue
-            x = g * FG_CELL + 25 + _rand01(self.seed, g, 0, 32) * (FG_CELL - 50)
+            x = g * FG_CELL + 8 + _rand01(self.seed, g, 0, 32) * (FG_CELL - 16)
             if x0 <= x < x1:
                 out.append((int(x), int(_rand01(self.seed, g, 0, 33) * NUM_FG_VARIANTS)))
         return out
 
 
 class Camera:
-    """Top-left world position of the 384x216 view. x follows tightly,
-    y eases toward the path height under the player."""
+    """Top-left world position of the 320x180 view (fractional). It eases after the
+    player, so it glides at walking speed while he moves through the world."""
 
-    def __init__(self, x=0.0, y=0.0, stiffness_x=14.0, stiffness_y=3.0):
+    def __init__(self, x=0.0, y=0.0, stiffness_x=4.0, stiffness_y=4.0):
         self.x, self.y = float(x), float(y)
         self.kx, self.ky = stiffness_x, stiffness_y
 
     def snap(self, px, py):
-        self.x, self.y = px - VIEW_W / 2, py - VIEW_H * CAM_Y_FRAC
+        self.x = px - VIEW_W / 2
+        self.y = py - VIEW_H * CAM_Y_FRAC
 
     def follow(self, px, py, dt):
         self.x += (px - VIEW_W / 2 - self.x) * (1.0 - math.exp(-self.kx * dt))
