@@ -17,7 +17,8 @@ TREE_SPAN = 220      # trees exist within path_y +- TREE_SPAN
 PATH_AMP = 50.0
 FRINGE = 20.0        # clearing() falloff distance outside the band
 FG_CELL = 100        # foreground silhouette grid (spacing ~50-200)
-CAM_Y_FRAC = 0.45    # player sits at this fraction of view height
+CAM_Y_FRAC = 0.5
+FRONT_GAP = 38.0     # extra clear ground below the band before front trees start
 
 _M = 0xFFFFFFFFFFFFFFFF
 
@@ -96,7 +97,7 @@ class World:
     def half_width(self, x):
         """~8px narrow trail in deep forest up to ~55px in sunny clearings."""
         w = _smoothstep(0.40, 0.62, fbm(self.seed, x / 520.0, 3.5, 2, salt=23))
-        return 8.0 + 47.0 * w
+        return 7.0 + 23.0 * w
 
     @staticmethod
     def _clear(dy, hw):
@@ -140,6 +141,8 @@ class World:
                 if abs(dy) > TREE_SPAN:
                     continue
                 d = abs(dy) - hw
+                if dy > 0:
+                    d -= FRONT_GAP    # front trees stand lower so their crowns don't bury the path
                 if d <= 0:
                     continue          # inside the band: no trees
                 dens = 0.75 + 0.25 * value_noise(s, x / 150.0, y / 150.0, 202)

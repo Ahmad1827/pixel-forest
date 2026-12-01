@@ -65,9 +65,9 @@ class Lighting:
         u = u + np.sin(t * 0.25) * 6
         # a few band frequencies mixed => irregular shaft widths
         b = (np.sin(u * 0.021) * 0.55 + np.sin(u * 0.047 + 1.3) * 0.3 + np.sin(u * 0.009 + 4.0) * 0.4)
-        shafts = np.clip((b - 0.35) * 2.2, 0, 1.0)
+        shafts = np.clip((b - 0.45) * 3.0, 0, 1.0)
         fade = 1.0 - 0.35 * (self.yy / H)
-        return shafts * fade * 1.25
+        return shafts * fade * 1.6
 
     def _clear_val(self, world, cx, cy, lit=False):
         k = (cx, cy, lit)
@@ -127,7 +127,7 @@ class Lighting:
 
     # ---------------------------------------------------------------- apply
     def apply(self, surf, world, cam_x, cam_y, t, ground_only_mask=None):
-        light = self._canopy(world, cam_x, cam_y, True) * 2.6 - 1.5 + self._rays(cam_x, cam_y, t) + self.vignette
+        light = self._canopy(world, cam_x, cam_y, True) * 2.4 - 2.1 + self._rays(cam_x, cam_y, t) + self.vignette
         # dithered integer ramp steps
         step = np.floor(light + self.bayer).astype(np.int32)
 
