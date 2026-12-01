@@ -1,17 +1,23 @@
-"""Endless seeded forest: chunk streaming, clearings, trees, collision, camera.
+"""Endless side-view forest: a winding meadow path across an x-infinite world.
 
 Pure Python, no numpy. Everything is deterministic per (seed, x, y), so a
 chunk that is dropped and regenerated later is identical.
 """
 import math
+from bisect import bisect_left
 
 VIEW_W, VIEW_H = 384, 216
-CHUNK = 128          # world pixels per chunk side
-CELL = 32            # tree jitter-grid cell (4x4 cells per chunk)
+CHUNK = 128          # world pixels of x per chunk (chunks span all y)
+CELL_W, CELL_H = 14, 10   # tree jitter-grid cell (rows of trees)
 TILE = 16
-KEEP_RADIUS = 3      # chunks further than this from the camera are dropped
+KEEP_RADIUS = 3      # chunks further than this (in x) from the camera are dropped
 NUM_VARIANTS = 4
-TRUNK_RX, TRUNK_RY = 3.0, 2.0
+NUM_FG_VARIANTS = 3
+TREE_SPAN = 220      # trees exist within path_y +- TREE_SPAN
+PATH_AMP = 50.0
+FRINGE = 20.0        # clearing() falloff distance outside the band
+FG_CELL = 100        # foreground silhouette grid (spacing ~50-200)
+CAM_Y_FRAC = 0.45    # player sits at this fraction of view height
 
 _M = 0xFFFFFFFFFFFFFFFF
 
@@ -68,118 +74,135 @@ def fbm(seed, x, y, octaves=3, salt=0):
 
 
 class _Chunk:
-    __slots__ = ("trees", "cells")
+    __slots__ = ("trees", "ys")
 
-    def __init__(self, trees, cells):
-        self.trees = trees      # [(x, y, variant)] sorted by y
-        self.cells = cells      # {(gx, gy): (x, y, variant)}
+    def __init__(self, trees):
+        trees.sort(key=lambda t: t[1])
+        self.trees = trees                    # [(x, y, variant)] sorted by y
+        self.ys = [t[1] for t in trees]
 
 
 class World:
     def __init__(self, seed=0):
         self.seed = int(seed)
         self.chunks = {}
-        self._cs = (0, 0)
 
-    # ---- fields -------------------------------------------------------
+    # ---- path / band --------------------------------------------------
+    def path_y(self, x):
+        """Centre line of the meadow band (smooth hills and slopes)."""
+        n = fbm(self.seed, x / 330.0, 0.5, 2, salt=11)
+        return (n - 0.5) * 2.0 * PATH_AMP * 2.6
+
+    def half_width(self, x):
+        """~8px narrow trail in deep forest up to ~55px in sunny clearings."""
+        w = _smoothstep(0.40, 0.62, fbm(self.seed, x / 520.0, 3.5, 2, salt=23))
+        return 8.0 + 47.0 * w
+
+    @staticmethod
+    def _clear(dy, hw):
+        d = abs(dy) - hw
+        if d <= 0:
+            return 1.0
+        if d >= FRINGE:
+            return 0.0
+        return 1.0 - _smooth(d / FRINGE)
+
     def clearing(self, x, y):
-        """0 = deep forest, 1 = open clearing; smooth."""
-        n = fbm(self.seed, x / 420.0, y / 420.0, 3, salt=101)
-        # fbm clusters near 0.5; steep smoothstep gives crisp-ish clearings
-        return _smoothstep(0.50, 0.64, n)
-
-    def _density(self, x, y):
-        return 0.75 + 0.25 * value_noise(self.seed, x / 150.0, y / 150.0, 202)
+        """1 inside the band, smooth falloff over ~20px outside; 0 far away."""
+        return self._clear(y - self.path_y(x), self.half_width(x))
 
     def ground_tile(self, tx, ty):
         c = self.clearing(tx * TILE + 8, ty * TILE + 8)
-        c += (_rand01(self.seed, tx, ty, 7) - 0.5) * 0.12   # dithered borders
-        if c > 0.80:
+        c += (_rand01(self.seed, tx, ty, 7) - 0.5) * 0.12
+        if c > 0.85:
             return "meadow"
-        if c > 0.45:
+        if c > 0.5:
             return "grass"
-        if c > 0.22:
+        if c > 0.2:
             return "edge"
         return "forest"
 
     # ---- chunks -------------------------------------------------------
-    def _make_chunk(self, cx, cy):
+    def _make_chunk(self, cx):
         s = self.seed
-        trees, cells = [], {}
-        per = CHUNK // CELL
-        for j in range(per):
-            for i in range(per):
-                gx, gy = cx * per + i, cy * per + j
-                x = gx * CELL + 6 + _rand01(s, gx, gy, 1) * (CELL - 12)
-                y = gy * CELL + 6 + _rand01(s, gx, gy, 2) * (CELL - 12)
-                c = self.clearing(x, y)
-                p = 0.93 * self._density(x, y) * (1.0 - _smoothstep(0.04, 0.28, c))
+        trees = []
+        gx0 = cx * CHUNK // CELL_W
+        gx1 = ((cx + 1) * CHUNK - 1) // CELL_W
+        rows = int(TREE_SPAN * 2 + PATH_AMP * 5.2) // CELL_H // 2 + 2
+        for gx in range(gx0, gx1 + 1):
+            for gy in range(-rows, rows + 1):
+                x = gx * CELL_W + 3 + _rand01(s, gx, gy, 1) * (CELL_W - 6)
+                if not cx * CHUNK <= x < (cx + 1) * CHUNK:
+                    continue
+                y = gy * CELL_H + 2 + _rand01(s, gx, gy, 2) * (CELL_H - 4)
+                py, hw = self.path_y(x), self.half_width(x)
+                dy = y - py
+                if abs(dy) > TREE_SPAN:
+                    continue
+                d = abs(dy) - hw
+                if d <= 0:
+                    continue          # inside the band: no trees
+                dens = 0.75 + 0.25 * value_noise(s, x / 150.0, y / 150.0, 202)
+                p = 0.95 * dens * (0.12 + 0.88 * _smoothstep(0.0, 45.0, d))
                 if _rand01(s, gx, gy, 3) >= p:
                     continue
-                v = int(_rand01(s, gx, gy, 4) * NUM_VARIANTS)
-                t = (int(x), int(y), v)
-                trees.append(t)
-                cells[(gx, gy)] = t
-        trees.sort(key=lambda t: t[1])
-        return _Chunk(trees, cells)
+                trees.append((int(x), int(y), int(_rand01(s, gx, gy, 4) * NUM_VARIANTS)))
+        return _Chunk(trees)
 
-    def _chunk(self, cx, cy):
-        ch = self.chunks.get((cx, cy))
+    def _chunk(self, cx):
+        ch = self.chunks.get(cx)
         if ch is None:
-            ch = self.chunks[(cx, cy)] = self._make_chunk(cx, cy)
+            ch = self.chunks[cx] = self._make_chunk(cx)
         return ch
 
-    def update(self, cam_x, cam_y):
-        """Stream chunks around the camera centre; drop far ones."""
-        mx, my = cam_x + VIEW_W / 2, cam_y + VIEW_H / 2
-        ccx, ccy = math.floor(mx / CHUNK), math.floor(my / CHUNK)
-        for cy in range(ccy - 2, ccy + 3):
-            for cx in range(ccx - 2, ccx + 3):
-                self._chunk(cx, cy)
-        for k in [k for k in self.chunks
-                  if max(abs(k[0] - ccx), abs(k[1] - ccy)) > KEEP_RADIUS]:
+    def update(self, cam_x, cam_y=0):
+        """Stream chunks around the camera centre (x only); drop far ones."""
+        c = math.floor((cam_x + VIEW_W / 2) / CHUNK)
+        for k in range(c - 2, c + 3):
+            self._chunk(k)
+        for k in [k for k in self.chunks if abs(k - c) > KEEP_RADIUS]:
             del self.chunks[k]
 
     # ---- queries ------------------------------------------------------
     def trees_in(self, rect):
-        """Trees with trunk base inside rect (x, y, w, h or pygame.Rect),
-        sorted by y for depth ordering. Pad the rect by the sprite size."""
+        """Trees with trunk base inside rect (x, y, w, h), sorted by y
+        (back to front). Pad the rect by the sprite size."""
         rx, ry, rw, rh = rect
         x0, y0, x1, y1 = rx, ry, rx + rw, ry + rh
         out = []
-        for cy in range(math.floor(y0 / CHUNK), math.floor((y1 - 1) / CHUNK) + 1):
-            for cx in range(math.floor(x0 / CHUNK), math.floor((x1 - 1) / CHUNK) + 1):
-                for t in self._chunk(cx, cy).trees:
-                    if x0 <= t[0] < x1 and y0 <= t[1] < y1:
-                        out.append(t)
+        for cx in range(math.floor(x0 / CHUNK), math.floor((x1 - 1) / CHUNK) + 1):
+            ch = self._chunk(cx)
+            for i in range(bisect_left(ch.ys, y0), bisect_left(ch.ys, y1)):
+                t = ch.trees[i]
+                if x0 <= t[0] < x1:
+                    out.append(t)
         out.sort(key=lambda t: t[1])
         return out
 
-    def blocked(self, x, y):
-        """True if (x, y) lies on a tree trunk base."""
-        per = CHUNK // CELL
-        gx0, gy0 = math.floor(x / CELL), math.floor(y / CELL)
-        for gy in range(gy0 - 1, gy0 + 2):
-            for gx in range(gx0 - 1, gx0 + 2):
-                t = self._chunk(gx // per, gy // per).cells.get((gx, gy))
-                if t:
-                    dx, dy = (x - t[0]) / TRUNK_RX, (y - t[1]) / TRUNK_RY
-                    if dx * dx + dy * dy <= 1.0:
-                        return True
-        return False
+    def foreground_in(self, x0, x1):
+        """Sparse big silhouette pines for the bottom edge: [(x, variant)]
+        sorted by x. Place them yourself at the bottom with parallax."""
+        out = []
+        for g in range(math.floor(x0 / FG_CELL) - 1, math.floor(x1 / FG_CELL) + 2):
+            if _rand01(self.seed, g, 0, 31) >= 0.72:
+                continue
+            x = g * FG_CELL + 25 + _rand01(self.seed, g, 0, 32) * (FG_CELL - 50)
+            if x0 <= x < x1:
+                out.append((int(x), int(_rand01(self.seed, g, 0, 33) * NUM_FG_VARIANTS)))
+        return out
 
 
 class Camera:
-    """Top-left world position of the 384x216 view, smoothly following."""
+    """Top-left world position of the 384x216 view. x follows tightly,
+    y eases toward the path height under the player."""
 
-    def __init__(self, x=0.0, y=0.0, stiffness=6.0):
+    def __init__(self, x=0.0, y=0.0, stiffness_x=14.0, stiffness_y=3.0):
         self.x, self.y = float(x), float(y)
-        self.stiffness = stiffness
+        self.kx, self.ky = stiffness_x, stiffness_y
 
     def snap(self, px, py):
-        self.x, self.y = px - VIEW_W / 2, py - VIEW_H / 2
+        self.x, self.y = px - VIEW_W / 2, py - VIEW_H * CAM_Y_FRAC
 
     def follow(self, px, py, dt):
-        k = 1.0 - math.exp(-self.stiffness * dt)
-        self.x += (px - VIEW_W / 2 - self.x) * k
-        self.y += (py - VIEW_H / 2 - self.y) * k
+        self.x += (px - VIEW_W / 2 - self.x) * (1.0 - math.exp(-self.kx * dt))
+        self.y += (py - VIEW_H * CAM_Y_FRAC - self.y) * (1.0 - math.exp(-self.ky * dt))
