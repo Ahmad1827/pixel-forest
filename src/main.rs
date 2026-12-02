@@ -90,7 +90,7 @@ async fn main() {
     let mut fullscreen = false;
     loop {
         // smoothed frame time: raw frame times jitter, which would make motion uneven
-        let raw = (get_frame_time() as f64).min(0.05);
+        let raw = (get_frame_time() as f64).clamp(0.0, 0.05); // the clock can step backwards (e.g. on WSL)
         dt = if game.t == 0.0 { raw.max(1e-4) } else { dt + (raw - dt) * 0.1 };
         game.t += dt;
         let t = game.t;

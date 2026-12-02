@@ -142,7 +142,7 @@ impl Player {
             None => {}
         }
         let dv = target - self.vx;
-        self.vx += (dv).clamp(-rate * dt, rate * dt);
+        self.vx += (-rate * dt).max((rate * dt).min(dv)); // like max(-r, min(r, dv)): never panics
         self.update_jump(dt);
         let prev = self.dist;
         self.x += self.vx * dt;
