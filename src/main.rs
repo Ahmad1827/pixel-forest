@@ -1,29 +1,23 @@
-//! Pixel Forest — walk forever through a sunlit pixel pine forest.
+//! Pixel Forest — Chapter 1, the Meadow.
 //!
-//! A/D or left/right arrows to walk, Space / W / Up to jump.
-//! Stand still and he sits, then lies down in the grass.
-//! F11 fullscreen. F12 screenshot. Esc quits.
+//! A/D or left/right arrows to walk, Space / W / Up to jump, E / S / Down to pick
+//! something up or put it down. Stand still and he sits, then lies down in the grass.
+//! F11 fullscreen. F12 screenshot. Esc quits. When the chapter has faded out, any
+//! key starts it again.
 //!
 //! `pixel-forest [seed]`. Environment: PF_SCALE=n sets the starting window scale,
-//! PF_DEMO=1 auto-walks and saves screenshots to shots/.
+//! PF_DEMO=1 plays the chapter by itself and saves screenshots to shots/.
 
 use std::collections::HashMap;
 
 use macroquad::prelude::*;
 
 use pixel_forest::canvas::Canvas;
+use pixel_forest::chapter;
+use pixel_forest::demo::Autopilot;
 use pixel_forest::palette as P;
 use pixel_forest::render::{Draw, Game, Layer, Sprite, CH, CW};
-use pixel_forest::sprites::POSES;
 use pixel_forest::world::{VIEW_H, VIEW_W};
-
-const DEMO_JUMPS: [f64; 2] = [4.5, 10.5];
-const DEMO_SHOTS: [f64; 9] = [1.0, 4.0, 4.58, 4.7, 4.85, 5.05, 5.2, 8.0, 12.0];
-
-/// Scripted input for the automated screenshot run (PF_DEMO=1).
-fn demo_dx(t: f64) -> i32 {
-    [0, 1, 0, -1][(t / 3.0) as usize % 4]
-}
 
 fn start_scale() -> i32 {
     std::env::var("PF_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(3).max(1)
@@ -62,29 +56,15 @@ async fn main() {
     let seed: i64 = std::env::args()
         .nth(1)
         .and_then(|a| a.parse().ok())
-        .unwrap_or_else(|| (macroquad::miniquad::date::now() * 1000.0) as i64 % (1 << 30));
+        .unwrap_or(chapter::SEED);
     let mut game = Game::new(seed);
+    let mut pilot = Autopilot::new();
 
     // every sprite drawn at screen resolution becomes a texture once
-    let mut tex: HashMap<Sprite, Texture2D> = HashMap::new();
-    for (dir, frames) in game.boy.iter().enumerate() {
-        for pose in POSES {
-            for (i, f) in frames[&pose].iter().enumerate() {
-                tex.insert(Sprite::Boy(dir == 0, pose, i), texture(f));
-            }
-        }
-    }
-    for (k, c) in &game.tuft_sprites {
-        tex.insert(Sprite::Tuft(*k), texture(c));
-    }
-    for (i, c) in game.shadows.iter().enumerate() {
-        tex.insert(Sprite::Shadow(i), texture(c));
-    }
-    for (i, c) in game.fg.iter().enumerate() {
-        tex.insert(Sprite::Fg(i), texture(c));
-    }
+    let tex: HashMap<Sprite, Texture2D> = game.all_sprites().into_iter().map(|sp| (sp, texture(game.sprite(sp)))).collect();
     let back_tex = texture(&game.back);
     let front_tex = texture(&game.front);
+    let veil_tex = texture(&game.veil);
 
     let mut dt = 1.0 / 60.0;
     let mut fullscreen = false;
@@ -106,22 +86,29 @@ async fn main() {
                 request_new_screen_size(VIEW_W as f32 * s, VIEW_H as f32 * s);
             }
         }
-        let (dx, jump) = if demo {
-            (demo_dx(t), DEMO_JUMPS.iter().any(|&j| t - dt < j && j <= t))
+        if game.chapter.ended && !demo && get_last_key_pressed().is_some() {
+            game.restart();
+        }
+        let (dx, jump, act) = if demo {
+            pilot.input(&game)
         } else {
             let right = is_key_down(KeyCode::D) || is_key_down(KeyCode::Right);
             let left = is_key_down(KeyCode::A) || is_key_down(KeyCode::Left);
             let jump = [KeyCode::Space, KeyCode::W, KeyCode::Up].iter().any(|k| is_key_pressed(*k));
-            (right as i32 - left as i32, jump)
+            let act = [KeyCode::E, KeyCode::S, KeyCode::Down].iter().any(|k| is_key_pressed(*k));
+            (right as i32 - left as i32, jump, act)
         };
 
         // The camera eases after him. The world is drawn on its pixel grid and shifted by the
         // camera's fractional offset at screen resolution; the walker, grass, flecks and motes
         // are placed at exact screen positions. Nothing ever snaps in whole game pixels.
-        game.step(dt, dx, jump);
+        game.step(dt, dx, jump, act);
         game.render_layers();
         back_tex.update_from_bytes(CW as u32, CH as u32, game.back.bytes());
         front_tex.update_from_bytes(CW as u32, CH as u32, game.front.bytes());
+        if game.chapter.veil > 0.0 {
+            veil_tex.update_from_bytes(CW as u32, CH as u32, game.veil.bytes());
+        }
 
         // physical framebuffer pixels, so integer scaling stays exact on high-DPI screens
         let dpi = screen_dpi_scale();
@@ -136,7 +123,11 @@ async fn main() {
         for d in &frame.draws {
             match *d {
                 Draw::Layer { layer, x, y, w, h } => {
-                    let t = if layer == Layer::Back { &back_tex } else { &front_tex };
+                    let t = match layer {
+                        Layer::Back => &back_tex,
+                        Layer::Front => &front_tex,
+                        Layer::Veil => &veil_tex,
+                    };
                     draw_texture_ex(t, x as f32, y as f32, WHITE, DrawTextureParams {
                         dest_size: Some(vec2(w as f32, h as f32)),
                         ..Default::default()
@@ -165,12 +156,10 @@ async fn main() {
             save_shot(&game, &frame, ww, wh, &format!("shots/shot_{stamp}.png"));
         }
         if demo {
-            for st in DEMO_SHOTS {
-                if t - dt < st && st <= t {
-                    save_shot(&game, &frame, ww, wh, &format!("shots/demo_{st:?}.png"));
-                }
+            if let Some(name) = pilot.shot.take() {
+                save_shot(&game, &frame, ww, wh, &format!("shots/demo_{name}.png"));
             }
-            if t > 12.5 {
+            if game.chapter.ended || t > 240.0 {
                 break;
             }
         }

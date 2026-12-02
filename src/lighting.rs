@@ -23,13 +23,13 @@ pub const GT: i64 = 64; // ground tile size (baked once per tile)
 const BAYER4: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
 #[inline]
-fn bayer(x: i64, y: i64) -> f32 {
+pub fn bayer(x: i64, y: i64) -> f32 {
     BAYER4[y.rem_euclid(4) as usize][x.rem_euclid(4) as usize] as f32 / 16.0 + 1.0 / 32.0
 }
 
 /// Integer hash of world coords -> f32 in 0..1.
 #[inline]
-fn ihash(a: i64, b: i64, salt: i64) -> f32 {
+pub fn ihash(a: i64, b: i64, salt: i64) -> f32 {
     let m = 0xFFFF_FFFFi64;
     let mut h = a
         .wrapping_mul(374761393)
@@ -229,6 +229,10 @@ impl Lighting {
         let base = cam_x as f64 - SUN_U * cam_y as f64;
         let uc = base + W as f64 / 2.0;
         let center = world.sun_center(uc) + 108.0 + (t * 0.3).sin() * 2.0;
+        let day = world.daylight(cam_x as f64 + W as f64 / 2.0); // 1 except where a chapter grows dark
+        if day < 0.02 {
+            return;
+        }
         let base32 = base as f32;
         let inside_at = |i: usize| -> f32 {
             let u = (self.u0[i] + base32) as f64 - center;
@@ -243,7 +247,10 @@ impl Lighting {
                 }
                 let p = surf.px[i];
                 let Some(ri) = ramp_of(p) else { continue };
-                let amt = if ri <= 5 { 2.0 } else { 1.0 } * (inside * 1.6f32).min(1.0) as f64;
+                let mut amt = if ri <= 5 { 2.0 } else { 1.0 } * (inside * 1.6f32).min(1.0) as f64;
+                if day < 1.0 {
+                    amt *= day;
+                }
                 let step = (amt + bayer(x as i64, y as i64) as f64 - 0.5).floor() as i64;
                 let ni = (ri as i64 + step).clamp(0, P::RAMP.len() as i64 - 1) as usize;
                 let c = P::RAMP[ni];
