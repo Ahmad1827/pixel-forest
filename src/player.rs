@@ -1,0 +1,238 @@
+//! The walker: momentum, slope-aware speed, a physical jump and a small animation state machine.
+//!
+//! He only moves left/right; his feet follow the meadow path. Standing still for a
+//! moment, he sits down, leans back and lies in the grass; pressing a key makes him
+//! get up again (the same frames in reverse) before he walks off.
+
+use crate::sprites::{BoyFrames, Pose};
+use crate::world::World;
+
+pub const SPEED: f64 = 34.0; // top walking speed, world px / s
+pub const ACCEL: f64 = 110.0; // px / s^2 when starting to walk
+pub const DECEL: f64 = 150.0; // px / s^2 when stopping
+pub const STRIDE_PX: f64 = 3.2; // world px travelled per walk frame (8 frames per cycle)
+pub const SETTLE_AFTER: f64 = 1.6; // seconds standing before he sits down
+pub const POSE_TIME: f64 = 0.13; // seconds per frame of the sit/stand transition
+pub const FOOT_Y: f64 = -4.0; // feet sit this far above the meadow's centre line
+pub const JUMP_V: f64 = 118.0; // take-off speed, px / s (about 18 px high)
+pub const GRAVITY: f64 = 380.0; // px / s^2
+pub const ANTICIPATION: f64 = 0.075; // crouch before take-off, s
+pub const LAND_TIME: f64 = 0.12; // squash after landing, s
+pub const AIR_CONTROL: f64 = 0.35; // fraction of normal acceleration available mid-air
+
+const LIE_SEQ: [Pose; 5] = [Pose::Stand, Pose::Crouch, Pose::Sit, Pose::Recline, Pose::Lie];
+const LAST: usize = LIE_SEQ.len() - 1;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum State {
+    Lying,
+    Rising,
+    Standing,
+    Walking,
+    Settling,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Jump {
+    Crouch,
+    Air,
+    Land,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EventKind {
+    Takeoff,
+    Land,
+}
+
+/// Something effects react to: (kind, x, y, speed).
+#[derive(Clone, Copy, Debug)]
+pub struct Event {
+    pub kind: EventKind,
+    pub x: f64,
+    pub y: f64,
+    pub v: f64,
+}
+
+pub struct Player {
+    pub x: f64,
+    pub y: f64,
+    pub vx: f64,
+    pub facing_right: bool,
+    pub dist: f64, // distance walked, drives the walk cycle
+    pub idle: f64,
+    pub t: f64,
+    pub state: State,
+    pub seq_i: usize,
+    pub seq_t: f64,
+    pub steps: Vec<(f64, f64, f64)>, // footstep events (x, y, dir) for this frame
+    pub z: f64,                      // height above the ground while jumping
+    pub vz: f64,
+    pub jump: Option<Jump>,
+    pub jump_t: f64,
+    pub events: Vec<Event>, // takeoff / land for effects
+}
+
+impl Player {
+    pub fn new(x: f64, world: &World) -> Self {
+        Player {
+            x,
+            y: world.path_y(x) + FOOT_Y,
+            vx: 0.0,
+            facing_right: true,
+            dist: 0.0,
+            idle: 0.0,
+            t: 0.0,
+            state: State::Lying,
+            seq_i: LAST,
+            seq_t: 0.0,
+            steps: Vec::new(),
+            z: 0.0,
+            vz: 0.0,
+            jump: None,
+            jump_t: 0.0,
+            events: Vec::new(),
+        }
+    }
+
+    // ------------------------------------------------------------ update
+    pub fn update(&mut self, dt: f64, keys_dx: i32, world: &World, mut jump_pressed: bool) {
+        use State::*;
+        self.t += dt;
+        self.steps.clear();
+        self.events.clear();
+        let mut want = keys_dx;
+        if matches!(self.state, Lying | Settling) && (want != 0 || jump_pressed) {
+            self.state = Rising;
+            self.seq_t = 0.0;
+            jump_pressed = false;
+        }
+        if jump_pressed && self.jump.is_none() && matches!(self.state, Standing | Walking) {
+            self.jump = Some(Jump::Crouch);
+            self.jump_t = 0.0;
+            self.idle = 0.0;
+        }
+        if self.state == Settling {
+            self.advance_seq(dt, 1);
+            if self.seq_i == LAST {
+                self.state = Lying;
+            }
+        } else if self.state == Rising {
+            self.advance_seq(dt, -1);
+            if self.seq_i == 0 {
+                self.state = Standing;
+            }
+        }
+        if matches!(self.state, Lying | Rising | Settling) {
+            want = 0;
+        }
+
+        if want != 0 {
+            self.facing_right = want > 0;
+        }
+        // slope: a little faster downhill, slower uphill
+        let slope = (world.path_y(self.x + 2.0) - world.path_y(self.x - 2.0)) / 4.0;
+        let wantf = want as f64;
+        let downhill = slope * wantf;
+        let target = wantf * SPEED * (1.0 + 0.6 * downhill.clamp(-0.5, 0.5));
+        let mut rate = if target.abs() > self.vx.abs() { ACCEL } else { DECEL };
+        match self.jump {
+            Some(Jump::Air) => rate *= AIR_CONTROL, // momentum carries him; only a little steering
+            Some(Jump::Crouch) | Some(Jump::Land) => rate *= 0.5,
+            None => {}
+        }
+        let dv = target - self.vx;
+        self.vx += (-rate * dt).max((rate * dt).min(dv)); // like max(-r, min(r, dv)): never panics
+        self.update_jump(dt);
+        let prev = self.dist;
+        self.x += self.vx * dt;
+        self.dist += self.vx.abs() * dt;
+        self.y = world.path_y(self.x) + FOOT_Y;
+
+        // footsteps: a foot plants at walk frames 0 and 4
+        if self.vx.abs() > 4.0 && self.jump.is_none() {
+            let (a, b) = ((prev / STRIDE_PX) as i64, (self.dist / STRIDE_PX) as i64);
+            for f in a + 1..=b {
+                if f % 4 == 0 {
+                    self.steps.push((self.x, self.y, if self.vx > 0.0 { 1.0 } else { -1.0 }));
+                }
+            }
+        }
+
+        if matches!(self.state, Standing | Walking) {
+            self.state = if self.vx.abs() > 2.0 || want != 0 { Walking } else { Standing };
+            self.idle = if self.state == Walking || self.jump.is_some() { 0.0 } else { self.idle + dt };
+            if self.state == Standing && self.idle > SETTLE_AFTER {
+                self.state = Settling;
+                self.seq_t = 0.0;
+                self.seq_i = 0;
+            }
+        }
+    }
+
+    fn update_jump(&mut self, dt: f64) {
+        let Some(j) = self.jump else { return };
+        self.jump_t += dt;
+        match j {
+            Jump::Crouch if self.jump_t >= ANTICIPATION => {
+                self.jump = Some(Jump::Air);
+                self.vz = -JUMP_V;
+                self.events.push(Event { kind: EventKind::Takeoff, x: self.x, y: self.y, v: self.vx });
+            }
+            Jump::Air => {
+                self.vz += GRAVITY * dt;
+                self.z -= self.vz * dt;
+                if self.z <= 0.0 {
+                    self.events.push(Event { kind: EventKind::Land, x: self.x, y: self.y, v: self.vz.abs() });
+                    self.z = 0.0;
+                    self.vz = 0.0;
+                    self.jump = Some(Jump::Land);
+                    self.jump_t = 0.0;
+                    self.vx *= 0.75; // the landing eats some speed
+                }
+            }
+            Jump::Land if self.jump_t >= LAND_TIME => self.jump = None,
+            _ => {}
+        }
+    }
+
+    fn advance_seq(&mut self, dt: f64, step: i64) {
+        self.seq_t += dt;
+        while self.seq_t >= POSE_TIME {
+            self.seq_t -= POSE_TIME;
+            self.seq_i = (self.seq_i as i64 + step).clamp(0, LAST as i64) as usize;
+        }
+    }
+
+    // ------------------------------------------------------------ drawing
+    pub fn lying_down(&self) -> bool {
+        matches!(self.state, State::Lying | State::Settling | State::Rising) && self.seq_i >= 3
+    }
+
+    /// (pose, frame index) to draw this frame.
+    pub fn frame(&self) -> (Pose, usize) {
+        match self.jump {
+            Some(Jump::Crouch) => return (Pose::JumpCrouch, 0),
+            Some(Jump::Air) => return (if self.vz < -35.0 { Pose::JumpRise } else { Pose::JumpFall }, 0),
+            Some(Jump::Land) => return (Pose::JumpLand, 0),
+            None => {}
+        }
+        match self.state {
+            State::Walking => (Pose::Walk, (self.dist / STRIDE_PX) as usize % 8),
+            State::Standing => (Pose::Stand, (self.t / 0.9) as usize % 2), // slow breathing
+            _ => {
+                let pose = LIE_SEQ[self.seq_i];
+                if pose == Pose::Lie {
+                    (pose, (self.t / 1.3) as usize % 2)
+                } else {
+                    (pose, 0)
+                }
+            }
+        }
+    }
+
+    pub fn frame_canvas<'a>(&self, boy: &'a [BoyFrames; 2]) -> &'a crate::canvas::Canvas {
+        let (pose, i) = self.frame();
+        &boy[if self.facing_right { 0 } else { 1 }][&pose][i]
+    }
+}
