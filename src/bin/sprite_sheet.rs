@@ -11,7 +11,7 @@ fn main() {
     let boy = sprites::build_boy();
     let fg = sprites::build_foreground();
     let tufts = sprites::build_tufts();
-    let mut sheet = Canvas::new(1400, 1320);
+    let mut sheet = Canvas::new(1400, 1640);
     sheet.fill([P::BG[0], P::BG[1], P::BG[2], 255]);
 
     // two rows of trees: every tone and rim of one shape, a small and a big size
@@ -33,12 +33,27 @@ fn main() {
         let mut x = 6;
         for pose in POSES {
             for f in &frames[&pose] {
+                if x + f.w * 5 > sheet.w {
+                    x = 6;
+                    y += 17 * 5 + 8;
+                }
                 sheet.blit(&f.scaled(5), x, y);
                 x += f.w * 5 + 8;
             }
         }
         y += 17 * 5 + 8;
     }
+    // the chapter's things: stones, the cairn as it grows, the kite
+    let mut props = vec![sprites::rock(5, 3), sprites::stepping_stone()];
+    props.extend((0..=sprites::CAIRN_MAX).map(sprites::cairn));
+    props.extend((-1..=1).map(sprites::kite));
+    props.extend([sprites::kite_flat(), sprites::kite_shadow()]);
+    let mut x = 6;
+    for p in &props {
+        sheet.blit(&p.scaled(5), x, y);
+        x += p.w * 5 + 8;
+    }
+    y += 22 * 5 + 10;
     // grass tufts (tone, bend, variant)
     let mut keys: Vec<_> = tufts.keys().copied().collect();
     keys.sort();

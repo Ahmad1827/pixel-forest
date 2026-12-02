@@ -99,14 +99,87 @@ struct Chunk {
     trees: Vec<Tree>, // sorted by y
 }
 
+/// A brook running down the hillside, across the meadow. It crosses the path at
+/// (x0, y0) and wanders a little to either side above and below.
+#[derive(Clone, Copy, Debug)]
+pub struct Stream {
+    pub x0: f64,
+    pub y0: f64,
+    pub half: f64,
+    pub lean: f64,
+}
+
+impl Stream {
+    fn wiggle(y: f64) -> f64 {
+        (y * 0.03).sin() * 6.0 + (y * 0.011 + 1.0).sin() * 12.0
+    }
+
+    /// x of the middle of the water on row y.
+    pub fn centre(&self, y: f64) -> f64 {
+        self.x0 + (y - self.y0) * self.lean + Self::wiggle(y) - Self::wiggle(self.y0)
+    }
+
+    pub fn half_at(&self, y: f64) -> f64 {
+        self.half + (y * 0.05).sin() * 1.5
+    }
+
+    /// How far inside the water (x, y) is; negative on dry land.
+    pub fn depth(&self, x: f64, y: f64) -> f64 {
+        self.half_at(y) - (x - self.centre(y)).abs()
+    }
+}
+
+/// A hand-shaped stretch of the world (a chapter): where the meadow opens and closes,
+/// brooks, authored trees and spots kept free of trees. Without one the forest is endless.
+#[derive(Clone, Debug, Default)]
+pub struct Shape {
+    /// the meadow opens up to the right of this x (dense forest to the left)
+    pub open_from: f64,
+    /// the meadow narrows into dark forest here, and the sun fades out before it
+    pub close_at: f64,
+    pub streams: Vec<Stream>,
+    pub extra_trees: Vec<Tree>,
+    /// (x, y, r): no generated trees within r of these points
+    pub clear: Vec<(f64, f64, f64)>,
+}
+
 pub struct World {
     pub seed: i64,
     chunks: HashMap<i64, Chunk>,
+    pub shape: Option<Shape>,
 }
 
 impl World {
     pub fn new(seed: i64) -> Self {
-        World { seed, chunks: HashMap::new() }
+        World { seed, chunks: HashMap::new(), shape: None }
+    }
+
+    pub fn shaped(seed: i64, shape: Shape) -> Self {
+        World { seed, chunks: HashMap::new(), shape: Some(shape) }
+    }
+
+    /// 0..1: how open the meadow is here (1 everywhere in the endless forest).
+    pub fn openness(&self, x: f64) -> f64 {
+        match &self.shape {
+            None => 1.0,
+            Some(s) => smoothstep(s.open_from - 140.0, s.open_from, x) * (1.0 - smoothstep(s.close_at - 180.0, s.close_at, x)),
+        }
+    }
+
+    /// 0..1: how much daylight reaches this part of the world.
+    pub fn daylight(&self, x: f64) -> f64 {
+        match &self.shape {
+            None => 1.0,
+            Some(s) => 1.0 - smoothstep(s.close_at - 260.0, s.close_at - 20.0, x),
+        }
+    }
+
+    /// Depth of water at (x, y), negative on dry land.
+    pub fn water(&self, x: f64, y: f64) -> f64 {
+        match &self.shape {
+            None => -1e9,
+            Some(s) => s.streams.iter().map(|st| st.depth(x, y)).fold(-1e9, f64::max),
+        }
     }
 
     pub fn chunk_count(&self) -> usize {
@@ -123,7 +196,11 @@ impl World {
     /// Half height of the sunny band (~14..24px).
     pub fn half_width(&self, x: f64) -> f64 {
         let w = fbm(self.seed, x / 300.0, 3.5, 2, 23);
-        9.0 + 9.0 * smoothstep(0.3, 0.7, w)
+        let hw = 9.0 + 9.0 * smoothstep(0.3, 0.7, w);
+        if self.shape.is_none() {
+            return hw;
+        }
+        hw * (0.2 + 0.8 * self.openness(x))
     }
 
     fn clear(dy: f64, hw: f64) -> f64 {
@@ -157,7 +234,11 @@ impl World {
     /// 0..1: how much the sunlit grove lights this spot.
     pub fn sun(&self, x: f64, y: f64) -> f64 {
         let u = x - SUN_U * y;
-        1.0 - smoothstep(30.0, 110.0, (u - self.sun_center(u)).abs())
+        let s = 1.0 - smoothstep(30.0, 110.0, (u - self.sun_center(u)).abs());
+        if self.shape.is_none() {
+            return s;
+        }
+        s * self.daylight(x)
     }
 
     // ---- chunks -------------------------------------------------------
@@ -181,6 +262,14 @@ impl World {
                 if dy.abs() > TREE_SPAN {
                     continue;
                 }
+                let mut front_gap = FRONT_GAP;
+                if let Some(sh) = &self.shape {
+                    if self.water(x, y) > -3.0 || sh.clear.iter().any(|&(cx, cy, r)| (x - cx).hypot(y - cy) < r) {
+                        continue;
+                    }
+                    // where the meadow closes, the lower forest closes in too
+                    front_gap *= 0.15 + 0.85 * self.openness(x);
+                }
                 let dens = 0.8 + 0.2 * value_noise(s, x / 150.0, y / 150.0, 202);
                 let (p, mut tone, size);
                 if dy < 0.0 {
@@ -192,8 +281,8 @@ impl World {
                     tone = 4.0 - d / 20.0;
                     size = 3.6 - d / 26.0; // perspective: far rows are smaller
                 } else {
-                    let d = dy - hw - FRONT_GAP;
-                    if d <= -FRONT_GAP + 6.0 {
+                    let d = dy - hw - front_gap;
+                    if d <= -front_gap + 6.0 {
                         continue; // the sunny band itself stays open
                     }
                     // open shaded grass with a few strays, then the dense lower forest
@@ -216,6 +305,9 @@ impl World {
                 let v = ((size + (rand01(s, gx, gy, 4) - 0.5) * 2.2) as i64).clamp(0, NUM_VARIANTS - 1) as i32;
                 trees.push(Tree { x: x as i32, y: y as i32, v, tone, rim });
             }
+        }
+        if let Some(sh) = &self.shape {
+            trees.extend(sh.extra_trees.iter().filter(|t| lo <= t.x as f64 && (t.x as f64) < hi));
         }
         trees.sort_by_key(|t| t.y); // stable, like Python's sort
         Chunk { trees }

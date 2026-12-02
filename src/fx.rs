@@ -55,7 +55,11 @@ impl Flecks {
 
     /// A ring of grass and dust thrown out sideways, e.g. on landing.
     pub fn burst(&mut self, x: f64, y: f64, lit: bool, n: usize, power: f64) {
-        let cols = fleck_cols(lit);
+        self.burst_cols(x, y, fleck_cols(lit), n, power);
+    }
+
+    /// The same with other colours (water splashes).
+    pub fn burst_cols(&mut self, x: f64, y: f64, cols: [Rgb; 3], n: usize, power: f64) {
         for i in 0..n {
             let r = &mut self.rng;
             let d = if i % 2 == 1 { -1.0 } else { 1.0 };
@@ -113,11 +117,16 @@ impl Motes {
     }
 
     /// Visible motes as (world x, world y, colour).
-    pub fn visible(&self, world: &World, cam_x: f64, cam_y: f64, t: f64) -> Vec<(f64, f64, Rgb)> {
+    /// `drift` is how far the wind has pushed them (0 for still air).
+    pub fn visible(&self, world: &World, cam_x: f64, cam_y: f64, t: f64, drift: f64) -> Vec<(f64, f64, Rgb)> {
         let mut out = Vec::new();
         for m in &self.items {
             // screen-space wrap with slow drift up and right, plus a lazy wobble
-            let u = (m[0] + t * 3.0 * m[3] - cam_x * 0.15).rem_euclid(340.0) - 10.0;
+            let mut u = m[0] + t * 3.0 * m[3] - cam_x * 0.15;
+            if drift != 0.0 {
+                u += drift * m[3];
+            }
+            let u = u.rem_euclid(340.0) - 10.0;
             let v = (m[1] - t * 1.6 * m[3]).rem_euclid(190.0) - 5.0;
             let (wx, wy) = (cam_x + u + (t * 0.7 + m[2]).sin() * 3.0, cam_y + v);
             let sun = world.sun(wx, wy + 40.0);
@@ -204,8 +213,16 @@ impl Tufts {
     }
 
     /// Bend of a tuft this frame: wind sway, or pushed aside by the walker's legs.
-    pub fn bend(tuft: &Tuft, player: &Player, t: f64) -> i32 {
-        let mut bend = ((t * 1.4 + tuft.x * 0.09).sin() * 0.75).round_ties_even() as i32;
+    /// `gust` 0..1 leans them all with the wind.
+    pub fn bend(tuft: &Tuft, player: &Player, t: f64, gust: f64) -> i32 {
+        let sway = (t * 1.4 + tuft.x * 0.09).sin() * 0.75;
+        let mut bend = if gust <= 0.0 {
+            sway.round_ties_even() as i32
+        } else {
+            // in a gust they all lean downwind, flickering back as it passes over them
+            let g = gust * (0.75 + 0.5 * (t * 5.0 - tuft.x * 0.12).sin().max(0.0));
+            (sway * (1.0 - gust) + g * 1.6).round_ties_even().clamp(-1.0, 1.0) as i32
+        };
         let (dx, dy) = (tuft.x - player.x, tuft.y - player.y);
         if dx.abs() < 5.0 && dy.abs() < 5.0 && !player.lying_down() && player.z < 3.0 {
             bend = if dx > 0.0 { 1 } else { -1 };
@@ -215,6 +232,44 @@ impl Tufts {
 }
 
 impl Default for Tufts {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Seeds and petals carried across the meadow by the wind.
+pub struct Seeds {
+    pub items: Vec<(f64, f64, f64, f64, Rgb)>, // x, y, vx, phase, colour
+    rng: PyRandom,
+    acc: f64,
+}
+
+impl Seeds {
+    pub fn new() -> Self {
+        Seeds { items: Vec::new(), rng: PyRandom::new(5), acc: 0.0 }
+    }
+
+    pub fn update(&mut self, dt: f64, gust: f64, cam_x: f64, cam_y: f64, t: f64) {
+        self.acc += dt * 46.0 * ((gust - 0.3) / 0.7).max(0.0).powi(2);
+        while self.acc >= 1.0 {
+            self.acc -= 1.0;
+            let r = &mut self.rng;
+            let y = cam_y - 10.0 + r.random() * 170.0;
+            let vx = 45.0 + r.random() * 50.0;
+            let ph = r.random() * std::f64::consts::TAU;
+            let col = [P::FLOWER, P::Y2, P::Y1, P::M2][(r.random() * 4.0) as usize];
+            self.items.push((cam_x - 6.0 - r.random() * 20.0, y, vx, ph, col));
+        }
+        let k = 0.4 + 0.6 * gust;
+        for s in &mut self.items {
+            s.0 += s.2 * k * dt;
+            s.1 += ((t * 2.3 + s.3).sin() * 9.0 + 5.0) * dt;
+        }
+        self.items.retain(|s| s.0 < cam_x + 340.0 && s.1 < cam_y + 200.0);
+    }
+}
+
+impl Default for Seeds {
     fn default() -> Self {
         Self::new()
     }

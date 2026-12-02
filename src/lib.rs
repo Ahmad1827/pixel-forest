@@ -4,6 +4,8 @@
 //! has no window or GPU dependency; `main.rs` draws what `Game::compose` returns.
 
 pub mod canvas;
+pub mod chapter;
+pub mod demo;
 pub mod fx;
 pub mod lighting;
 pub mod palette;

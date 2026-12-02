@@ -348,6 +348,43 @@ fn lie(breathe: i32) -> Canvas {
     s
 }
 
+/// Walking with a stone held against his chest: the same legs, the body a pixel lower
+/// under the weight, both arms wrapped round the stone.
+fn carry(dip: i32, near: Leg, far: Leg, breathe: i32) -> Canvas {
+    let dy = dip + 1;
+    let mut s = figure(dy, near, far, (1, 3), (2, 3), breathe);
+    // the stone, hugged against his belly: a round lump, pale where the sun hits it
+    let y = 8 + dy - breathe;
+    for (x, yy, c) in [
+        (9, y, P::SHOE),
+        (10, y, P::MIST),
+        (8, y + 1, P::SHOE),
+        (9, y + 1, P::MIST),
+        (10, y + 1, P::MIST),
+        (11, y + 1, P::D2),
+        (8, y + 2, P::MIST),
+        (9, y + 2, P::MIST),
+        (10, y + 2, P::D2),
+        (11, y + 2, P::D2),
+        (9, y + 3, P::D2),
+        (10, y + 3, P::D2),
+    ] {
+        s.set(x, yy, c);
+    }
+    s.set(11, y, P::SKIN); // fingers over the top
+    s.set(8, y + 3, P::SKIN); // the other hand underneath
+    s
+}
+
+fn carry_walk_frames() -> Vec<Canvas> {
+    (0..8)
+        .map(|i| {
+            let dip = if i == 1 || i == 5 { 1 } else { 0 };
+            carry(dip, STEP[i], STEP[(i + 4) % 8], 0)
+        })
+        .collect()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Pose {
     Walk,
@@ -360,9 +397,13 @@ pub enum Pose {
     JumpRise,
     JumpFall,
     JumpLand,
+    CarryWalk,
+    CarryStand,
+    /// on tiptoe, both arms stretched up after something
+    Reach,
 }
 
-pub const POSES: [Pose; 10] = [
+pub const POSES: [Pose; 13] = [
     Pose::Walk,
     Pose::Stand,
     Pose::Crouch,
@@ -373,6 +414,9 @@ pub const POSES: [Pose; 10] = [
     Pose::JumpRise,
     Pose::JumpFall,
     Pose::JumpLand,
+    Pose::CarryWalk,
+    Pose::CarryStand,
+    Pose::Reach,
 ];
 
 /// Frames for one facing direction: pose -> list of 17x17 canvases (feet at ANCHOR).
@@ -395,6 +439,11 @@ pub fn build_boy() -> [BoyFrames; 2] {
     right.insert(Pose::JumpFall, vec![figure(0, (2, 1, 2, 1), (1, -1, 2, 1), (2, -1), (-2, -1), 0)]);
     // landing squash: knees absorb it, arms forward
     right.insert(Pose::JumpLand, vec![figure(2, (2, 1, 0, 0), (1, -1, 0, 0), (2, 2), (1, 2), 0)]);
+    right.insert(Pose::CarryWalk, carry_walk_frames());
+    let still = (0, 0, 0, 0);
+    right.insert(Pose::CarryStand, vec![carry(0, still, (0, -1, 0, 0), 0), carry(0, still, (0, -1, 0, 0), 1)]);
+    // reaching after the kite: up on his toes, arms high (two frames: stretch, strain)
+    right.insert(Pose::Reach, vec![figure(-1, (0, 0, 1, 0), (0, -1, 1, 0), (1, -5), (2, -5), 0), figure(-1, (0, 0, 1, 0), (0, -1, 1, 0), (2, -5), (1, -5), 0)]);
     let left = right.iter().map(|(k, v)| (*k, v.iter().map(Canvas::flipped_h).collect())).collect();
     [right, left]
 }
@@ -452,4 +501,102 @@ pub fn build_shadows() -> [Canvas; 2] {
         }
         s
     })
+}
+
+// ------------------------------------------------------------------ stones
+/// A mossy stone lit from the upper left: pale top, grey-green body, dark underside.
+pub fn rock(w: i32, h: i32) -> Canvas {
+    let mut s = Canvas::new(w, h);
+    for y in 0..h {
+        let inset = if (y == 0 || y == h - 1) && w >= 4 { 1 } else { 0 };
+        for x in inset..w - inset {
+            let col = if y == h - 1 {
+                P::D2
+            } else if (y == 0 && x < (w + 1) / 2) || (x == inset && y == 1 && h > 2) {
+                P::SHOE
+            } else if x >= w - 1 - inset && y > 0 {
+                P::D2
+            } else {
+                P::MIST
+            };
+            s.set(x, y, col);
+        }
+    }
+    s
+}
+
+/// The flat stepping stone in the brook (wet underside).
+pub fn stepping_stone() -> Canvas {
+    let mut s = rock(7, 4);
+    for x in 1..6 {
+        s.set(x, 3, P::D1);
+    }
+    s
+}
+
+pub const CAIRN_MAX: usize = 8;
+const CAIRN_STONES: [(i32, i32, i32); CAIRN_MAX] =
+    [(10, 4, 0), (8, 3, 1), (7, 3, 1), (5, 3, 3), (5, 2, 2), (4, 2, 3), (4, 2, 2), (3, 2, 3)];
+
+/// A small pile of n stones, left by whoever came this way before (11x22, base on the last row).
+pub fn cairn(n: usize) -> Canvas {
+    let mut s = Canvas::new(11, 22);
+    let mut y = 22;
+    for &(w, h, dx) in CAIRN_STONES.iter().take(n) {
+        y -= h;
+        s.blit(&rock(w, h), dx, y);
+        y += 1; // each stone sits a little into the one below
+    }
+    s
+}
+
+// --------------------------------------------------------------------- kite
+/// The red kite, 9x12, leaning -1/0/1 with the wind: lit half left, shaded half right,
+/// a pale edge where the sun catches it.
+pub fn kite(tilt: i32) -> Canvas {
+    let mut s = Canvas::new(11, 12);
+    for r in 0..12 {
+        let half = if r <= 4 { r as f64 } else { 4.0 - (r - 4) as f64 * 4.0 / 7.5 };
+        let half = half.round_ties_even() as i32;
+        let shift = ((tilt * (r - 5)) as f64 / 4.0).round_ties_even() as i32;
+        let c = 5 - shift;
+        for x in c - half..=c + half {
+            let col = if x == c - half && r <= 4 && r > 0 {
+                P::SKIN
+            } else if x < c || (x == c && r < 5) {
+                P::SHIRT
+            } else {
+                P::SHIRT_DARK
+            };
+            s.set(x, r, col);
+        }
+    }
+    s
+}
+
+/// The kite lying in the grass, seen from above at a slant.
+pub fn kite_flat() -> Canvas {
+    let mut s = Canvas::new(9, 3);
+    for x in 3..6 {
+        s.set(x, 0, P::SHIRT);
+    }
+    for x in 0..9 {
+        s.set(x, 1, if x == 3 { P::SHOE } else if x < 3 { P::SHIRT } else { P::SHIRT_DARK });
+    }
+    for x in 3..7 {
+        s.set(x, 2, P::SHIRT_DARK);
+    }
+    s
+}
+
+/// Its shadow on the ground.
+pub fn kite_shadow() -> Canvas {
+    let mut s = Canvas::new(5, 3);
+    let c = [P::BG0[0], P::BG0[1], P::BG0[2], 255];
+    s.set_rgba(2, 0, c);
+    for x in 0..5 {
+        s.set_rgba(x, 1, c);
+    }
+    s.set_rgba(2, 2, c);
+    s
 }

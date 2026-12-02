@@ -19,6 +19,12 @@ pub const GRAVITY: f64 = 380.0; // px / s^2
 pub const ANTICIPATION: f64 = 0.075; // crouch before take-off, s
 pub const LAND_TIME: f64 = 0.12; // squash after landing, s
 pub const AIR_CONTROL: f64 = 0.35; // fraction of normal acceleration available mid-air
+pub const HOP: f64 = 0.85; // a standing jump toward a direction still pushes off at this fraction of SPEED
+pub const CARRY_SPEED: f64 = 0.6; // carrying a stone: slower,
+pub const CARRY_ACCEL: f64 = 0.7; // heavier to get going, and no jumping at all
+/// Seconds from take-off to landing.
+pub const AIR_TIME: f64 = 2.0 * JUMP_V / GRAVITY;
+pub const KNEEL_TIME: f64 = 0.34; // crouching down to pick something up or put it down
 
 const LIE_SEQ: [Pose; 5] = [Pose::Stand, Pose::Crouch, Pose::Sit, Pose::Recline, Pose::Lie];
 const LAST: usize = LIE_SEQ.len() - 1;
@@ -71,6 +77,13 @@ pub struct Player {
     pub jump: Option<Jump>,
     pub jump_t: f64,
     pub events: Vec<Event>, // takeoff / land for effects
+    pub carrying: bool,
+    pub kneel: f64, // > 0 while crouched to pick up / put down
+    pub reach: f64, // > 0 while reaching up after something
+    pub wade: f64,  // how deep his feet are in water (drawn lower)
+    /// a jump aimed at a stepping stone: no steering in the air, a clean stop on landing
+    pub guided: bool,
+    want: i32,
 }
 
 impl Player {
@@ -92,6 +105,12 @@ impl Player {
             jump: None,
             jump_t: 0.0,
             events: Vec::new(),
+            carrying: false,
+            kneel: 0.0,
+            reach: 0.0,
+            wade: 0.0,
+            guided: false,
+            want: 0,
         }
     }
 
@@ -102,6 +121,15 @@ impl Player {
         self.steps.clear();
         self.events.clear();
         let mut want = keys_dx;
+        if self.kneel > 0.0 || self.reach > 0.0 {
+            self.kneel = (self.kneel - dt).max(0.0);
+            self.reach = (self.reach - dt).max(0.0);
+            want = 0;
+            jump_pressed = false;
+        }
+        if self.carrying {
+            jump_pressed = false; // arms full, too heavy
+        }
         if matches!(self.state, Lying | Settling) && (want != 0 || jump_pressed) {
             self.state = Rising;
             self.seq_t = 0.0;
@@ -130,13 +158,22 @@ impl Player {
         if want != 0 {
             self.facing_right = want > 0;
         }
+        self.want = want;
         // slope: a little faster downhill, slower uphill
         let slope = (world.path_y(self.x + 2.0) - world.path_y(self.x - 2.0)) / 4.0;
         let wantf = want as f64;
         let downhill = slope * wantf;
-        let target = wantf * SPEED * (1.0 + 0.6 * downhill.clamp(-0.5, 0.5));
+        let mut target = wantf * SPEED * (1.0 + 0.6 * downhill.clamp(-0.5, 0.5));
         let mut rate = if target.abs() > self.vx.abs() { ACCEL } else { DECEL };
+        if self.carrying {
+            target *= CARRY_SPEED;
+            rate *= CARRY_ACCEL;
+        }
+        if self.wade > 0.0 {
+            target *= 0.45; // knee-deep in the brook
+        }
         match self.jump {
+            Some(Jump::Air) if self.guided => rate = 0.0,
             Some(Jump::Air) => rate *= AIR_CONTROL, // momentum carries him; only a little steering
             Some(Jump::Crouch) | Some(Jump::Land) => rate *= 0.5,
             None => {}
@@ -162,7 +199,7 @@ impl Player {
         if matches!(self.state, Standing | Walking) {
             self.state = if self.vx.abs() > 2.0 || want != 0 { Walking } else { Standing };
             self.idle = if self.state == Walking || self.jump.is_some() { 0.0 } else { self.idle + dt };
-            if self.state == Standing && self.idle > SETTLE_AFTER {
+            if self.state == Standing && self.idle > SETTLE_AFTER && !self.carrying && self.kneel == 0.0 {
                 self.state = Settling;
                 self.seq_t = 0.0;
                 self.seq_i = 0;
@@ -177,6 +214,11 @@ impl Player {
             Jump::Crouch if self.jump_t >= ANTICIPATION => {
                 self.jump = Some(Jump::Air);
                 self.vz = -JUMP_V;
+                if self.want != 0 {
+                    // a standing jump toward somewhere still pushes off properly
+                    let w = self.want as f64;
+                    self.vx = w * (self.vx * w).max(HOP * SPEED);
+                }
                 self.events.push(Event { kind: EventKind::Takeoff, x: self.x, y: self.y, v: self.vx });
             }
             Jump::Air => {
@@ -189,6 +231,10 @@ impl Player {
                     self.jump = Some(Jump::Land);
                     self.jump_t = 0.0;
                     self.vx *= 0.75; // the landing eats some speed
+                    if self.guided {
+                        self.vx = 0.0;
+                        self.guided = false;
+                    }
                 }
             }
             Jump::Land if self.jump_t >= LAND_TIME => self.jump = None,
@@ -211,6 +257,18 @@ impl Player {
 
     /// (pose, frame index) to draw this frame.
     pub fn frame(&self) -> (Pose, usize) {
+        if self.kneel > 0.0 {
+            return (Pose::Crouch, 0);
+        }
+        if self.reach > 0.0 {
+            return (Pose::Reach, (self.t / 0.22) as usize % 2);
+        }
+        if self.carrying {
+            return match self.state {
+                State::Walking => (Pose::CarryWalk, (self.dist / STRIDE_PX) as usize % 8),
+                _ => (Pose::CarryStand, (self.t / 0.7) as usize % 2), // heavier breathing
+            };
+        }
         match self.jump {
             Some(Jump::Crouch) => return (Pose::JumpCrouch, 0),
             Some(Jump::Air) => return (if self.vz < -35.0 { Pose::JumpRise } else { Pose::JumpFall }, 0),

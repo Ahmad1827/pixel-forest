@@ -57,6 +57,31 @@ impl Canvas {
         }
     }
 
+    /// Like `blit`, but each row is pushed sideways: by `top` pixels at the top row,
+    /// easing to nothing at the bottom (a tree swaying from its base).
+    pub fn blit_sway(&mut self, src: &Canvas, dx: i32, dy: i32, top: f64) {
+        for y in 0..src.h {
+            let ty = dy + y;
+            if ty < 0 || ty >= self.h {
+                continue;
+            }
+            let k = 1.0 - y as f64 / src.h as f64;
+            let off = (top * k * k).round_ties_even() as i32;
+            let srow = (y * src.w) as usize;
+            let drow = (ty * self.w) as usize;
+            for x in 0..src.w {
+                let tx = dx + off + x;
+                if tx < 0 || tx >= self.w {
+                    continue;
+                }
+                let p = src.px[srow + x as usize];
+                if p[3] != 0 {
+                    self.px[drow + tx as usize] = p;
+                }
+            }
+        }
+    }
+
     pub fn flipped_h(&self) -> Canvas {
         let mut out = Canvas::new(self.w, self.h);
         for y in 0..self.h {
