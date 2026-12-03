@@ -4,7 +4,7 @@
 //! moment, he sits down, leans back and lies in the grass; pressing a key makes him
 //! get up again (the same frames in reverse) before he walks off.
 
-use crate::sprites::{BoyFrames, Pose};
+use crate::sprites::Pose;
 use crate::world::World;
 
 pub const SPEED: f64 = 34.0; // top walking speed, world px / s
@@ -112,6 +112,14 @@ impl Player {
             guided: false,
             want: 0,
         }
+    }
+
+    /// On his feet from the start, instead of waking in the grass.
+    pub fn standing(x: f64, world: &World) -> Self {
+        let mut p = Player::new(x, world);
+        p.state = State::Standing;
+        p.seq_i = 0;
+        p
     }
 
     // ------------------------------------------------------------ update
@@ -287,10 +295,5 @@ impl Player {
                 }
             }
         }
-    }
-
-    pub fn frame_canvas<'a>(&self, boy: &'a [BoyFrames; 2]) -> &'a crate::canvas::Canvas {
-        let (pose, i) = self.frame();
-        &boy[if self.facing_right { 0 } else { 1 }][&pose][i]
     }
 }

@@ -10,12 +10,12 @@
 use std::collections::HashMap;
 
 use crate::canvas::Canvas;
-use crate::chapter::{self, Chapter, KiteState, StoneAt};
+use crate::chapter::{self, Act, Chapter, Echo, KiteState, StoneAt, BESIDE};
 use crate::fx::{Flecks, Motes, Seeds, Tufts};
 use crate::lighting::{self, bayer, ihash, Lighting};
 use crate::palette::{self as P, Rgb};
 use crate::player::{EventKind, Player};
-use crate::sprites::{self, BoyFrames, Pose, TreeKey, TuftKey, CAIRN_MAX, POSES};
+use crate::sprites::{self, lit_index, BoyFrames, Pose, TreeKey, TuftKey, ADULT_POSES, CAIRN_MAX, LIGHTS, POSES};
 use crate::world::{Camera, World, VIEW_H, VIEW_W};
 
 pub const CW: i32 = lighting::W;
@@ -24,10 +24,14 @@ pub const CH: i32 = lighting::H;
 /// Which pre-built sprite to draw.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Sprite {
-    /// facing right?, pose, frame
-    Boy(bool, Pose, usize),
+    /// facing right?, light (sprites::LIGHTS), pose, frame
+    Boy(bool, u8, Pose, usize),
+    /// the other one: facing right?, light, pose, frame
+    Adult(bool, u8, Pose, usize),
+    /// the other one remembered: facing right?, level, pose, frame
+    Ghost(bool, u8, Pose, usize),
     Tuft(TuftKey),
-    /// 0 stand, 1 lie
+    /// 0 stand, 1 lie, 2 the other one lying
     Shadow(usize),
     Fg(usize),
     Prop(Prop),
@@ -39,8 +43,8 @@ pub enum Prop {
     Rock,
     StepStone,
     Cairn(usize),
-    /// leaning -1, 0, 1
-    Kite(i32),
+    /// leaning -1, 0, 1; worn (years later)
+    Kite(i32, bool),
     KiteFlat,
     KiteShadow,
 }
@@ -51,6 +55,8 @@ pub enum Layer {
     Front,
     /// the dithered black of a fade, fixed to the screen
     Veil,
+    /// the soft dark edges of a memory
+    Vignette,
 }
 
 /// One screen-space draw. Sizes are in window pixels; sprites are stretched to
@@ -78,9 +84,11 @@ pub struct Game {
     pub motes: Motes,
     pub tufts: Tufts,
     pub trees: HashMap<TreeKey, Canvas>,
-    pub boy: [BoyFrames; 2],
+    pub boy: Vec<BoyFrames>,
+    pub adult: Vec<BoyFrames>,
+    pub ghosts: HashMap<(bool, u8, Pose, usize), Canvas>,
     pub fg: Vec<Canvas>,
-    pub shadows: [Canvas; 2],
+    pub shadows: [Canvas; 3],
     pub tuft_sprites: HashMap<TuftKey, Canvas>,
     pub props: HashMap<Prop, Canvas>,
     pub chapter: Chapter,
@@ -90,6 +98,8 @@ pub struct Game {
     pub front: Canvas,
     pub veil: Canvas,
     veil_at: f64,
+    pub vignette: Canvas,
+    vignette_at: f64,
     pub t: f64,
 }
 
@@ -101,7 +111,9 @@ fn build_props() -> HashMap<Prop, Canvas> {
         m.insert(Prop::Cairn(n), sprites::cairn(n));
     }
     for tilt in -1..=1 {
-        m.insert(Prop::Kite(tilt), sprites::kite(tilt));
+        for worn in [false, true] {
+            m.insert(Prop::Kite(tilt, worn), sprites::kite(tilt, worn));
+        }
     }
     m.insert(Prop::KiteFlat, sprites::kite_flat());
     m.insert(Prop::KiteShadow, sprites::kite_shadow());
@@ -111,7 +123,8 @@ fn build_props() -> HashMap<Prop, Canvas> {
 impl Game {
     pub fn new(seed: i64) -> Self {
         let world = World::shaped(seed, chapter::shape(seed));
-        let player = Player::new(0.0, &world);
+        let player = Player::standing(0.0, &world);
+        let adult = sprites::build_adult();
         let mut cam = Camera::new(0.0, 0.0);
         cam.snap(player.x, player.y);
         Game {
@@ -121,6 +134,10 @@ impl Game {
             props: build_props(),
             veil: Canvas::new(CW, CH),
             veil_at: -1.0,
+            vignette: Canvas::new(CW, CH),
+            vignette_at: -1.0,
+            ghosts: sprites::build_ghosts(&adult),
+            adult,
             light: Lighting::new(sprites::tree_shadows()),
             world,
             player,
@@ -143,7 +160,7 @@ impl Game {
     pub fn restart(&mut self) {
         let seed = self.world.seed;
         self.world = World::shaped(seed, chapter::shape(seed));
-        self.player = Player::new(0.0, &self.world);
+        self.player = Player::standing(0.0, &self.world);
         self.cam.snap(self.player.x, self.player.y);
         self.chapter = Chapter::new(&self.world, &self.player);
         self.flecks = Flecks::new();
@@ -155,13 +172,23 @@ impl Game {
     /// Every sprite `compose` may ask for (to upload them once).
     pub fn all_sprites(&self) -> Vec<Sprite> {
         let mut v = Vec::new();
-        for (dir, frames) in self.boy.iter().enumerate() {
-            for pose in POSES {
-                for i in 0..frames[&pose].len() {
-                    v.push(Sprite::Boy(dir == 0, pose, i));
+        for right in [true, false] {
+            for l in 0..LIGHTS as u8 {
+                let frames = &self.boy[lit_index(right, l)];
+                for pose in POSES {
+                    for i in 0..frames[&pose].len() {
+                        v.push(Sprite::Boy(right, l, pose, i));
+                    }
+                }
+                let frames = &self.adult[lit_index(right, l)];
+                for pose in ADULT_POSES {
+                    for i in 0..frames[&pose].len() {
+                        v.push(Sprite::Adult(right, l, pose, i));
+                    }
                 }
             }
         }
+        v.extend(self.ghosts.keys().map(|&(r, l, pose, i)| Sprite::Ghost(r, l, pose, i)));
         v.extend(self.tuft_sprites.keys().map(|k| Sprite::Tuft(*k)));
         v.extend((0..self.shadows.len()).map(Sprite::Shadow));
         v.extend((0..self.fg.len()).map(Sprite::Fg));
@@ -233,6 +260,16 @@ impl Game {
             }
         }
         self.light.apply(&mut self.back, &self.world, cx, cy, self.t);
+        let warm = self.chapter.warmth();
+        if warm > 0.01 {
+            lighting::warm(&mut self.back, warm);
+            lighting::warm(&mut self.front, warm);
+        }
+        let vq = (warm * 16.0).round() / 16.0;
+        if self.vignette_at != vq {
+            self.vignette_at = vq;
+            lighting::vignette(&mut self.vignette, vq * 0.75);
+        }
         if self.veil_at != self.chapter.veil {
             self.veil_at = self.chapter.veil;
             let v = self.veil_at as f32;
@@ -295,9 +332,27 @@ impl Game {
         }
     }
 
+    /// How much light falls on a figure standing at (x, y): 0 sun, 1 open meadow, 2 shade.
+    /// Remembering, everything is in the sun.
+    pub fn light_at(&self, x: f64, y: f64) -> u8 {
+        if self.chapter.warmth() > 0.5 {
+            return 0;
+        }
+        let w = &self.world;
+        if w.sun(x, y) > 0.35 {
+            0
+        } else if w.clearing(x, y) > 0.55 && w.daylight(x) > 0.45 {
+            1
+        } else {
+            2
+        }
+    }
+
     pub fn sprite(&self, s: Sprite) -> &Canvas {
         match s {
-            Sprite::Boy(right, pose, i) => &self.boy[if right { 0 } else { 1 }][&pose][i],
+            Sprite::Boy(right, l, pose, i) => &self.boy[lit_index(right, l)][&pose][i],
+            Sprite::Adult(right, l, pose, i) => &self.adult[lit_index(right, l)][&pose][i],
+            Sprite::Ghost(right, l, pose, i) => &self.ghosts[&(right, l, pose, i)],
             Sprite::Tuft(k) => &self.tuft_sprites[&k],
             Sprite::Shadow(i) => &self.shadows[i],
             Sprite::Fg(i) => &self.fg[i],
@@ -407,8 +462,64 @@ impl Game {
         };
         tuft_draws(self, &mut d, false);
 
-        // soft contact shadow: longer when he lies down, smaller and fainter the higher he jumps
+        // the other one, a little further into the picture: walking with him in the past,
+        // lying beside him when he remembers
         let p = &self.player;
+        if matches!(ch.act, Act::Past | Act::Cut) {
+            let c = &ch.companion;
+            let cy = c.y - BESIDE;
+            let lying = c.lying_down();
+            let sh = Sprite::Shadow(if lying { 2 } else { 0 });
+            let shc = self.sprite(sh);
+            let (sx, sy) = to_screen(c.x + if lying { 2.0 } else { 0.5 }, cy + 0.5);
+            d.push(Draw::Sprite { sprite: sh, x: sx - shc.w * s / 2, y: sy - shc.h * s / 2, w: shc.w * s, h: shc.h * s, alpha: 255 });
+            let (pose, fi) = c.frame();
+            let (ax, ay) = to_screen(c.x - sprites::ADULT_ANCHOR.0, cy - sprites::ADULT_ANCHOR.1);
+            d.push(big(self, Sprite::Adult(c.facing_right, self.light_at(c.x, cy), pose, fi), ax, ay));
+        }
+        let level = ch.ghost_level();
+        if level > 0 {
+            // where he remembers them depends on where he lies: the places remember
+            let feet = |x: f64| self.world.path_y(x) + crate::player::FOOT_Y;
+            let (gx, gy, pose, right, wet) = match ch.echo(p.x) {
+                Echo::Beside => (p.x - 4.0, p.y - BESIDE, Pose::Lie, p.facing_right, false),
+                Echo::Brook => {
+                    // standing in the water where the stone is missing, turned toward him
+                    let sl = &ch.slots[0];
+                    (sl.x, sl.y, Pose::Stand, p.x > sl.x, true)
+                }
+                Echo::Pine => {
+                    let x = ch.pine_xy.0 - 9.0;
+                    (x, feet(x) - BESIDE, Pose::Stand, true, false)
+                }
+                Echo::Cairn => {
+                    let x = ch.cairn_xy.0 - 9.0;
+                    (x, feet(x) - BESIDE, Pose::Crouch, true, false)
+                }
+            };
+            // grounded by a shadow that comes and goes with the memory
+            let alpha = (255.0 * level as f64 / sprites::GHOST_LEVELS as f64) as u8;
+            if !wet {
+                let lying = pose == Pose::Lie;
+                let sh = Sprite::Shadow(if lying { 2 } else { 0 });
+                let shc = self.sprite(sh);
+                let (sx, sy) = to_screen(gx + if lying { 2.0 } else { 0.5 }, gy + 0.5);
+                d.push(Draw::Sprite { sprite: sh, x: sx - shc.w * s / 2, y: sy - shc.h * s / 2, w: shc.w * s, h: shc.h * s, alpha });
+            }
+            let n = self.ghosts.keys().filter(|k| k.0 == right && k.1 == level && k.2 == pose).count().max(1);
+            let fi = ((t / 1.5) as usize + 1) % n; // breathing out of step with him
+            let sink = if wet { 3.0 } else { 0.0 };
+            let (ax, ay) = to_screen(gx - sprites::ADULT_ANCHOR.0, gy + sink - sprites::ADULT_ANCHOR.1);
+            d.push(big(self, Sprite::Ghost(right, level, pose, fi), ax, ay));
+            if wet {
+                // the brook closes round the remembered legs
+                let ph = ((t * 3.0) as i64).rem_euclid(3) as f64;
+                px(P::MIST)(&mut d, to_screen(gx - 3.0 - (ph == 0.0) as i32 as f64, gy + 1.0));
+                px(P::MIST)(&mut d, to_screen(gx + 3.0 + (ph == 1.0) as i32 as f64, gy + 1.0));
+            }
+        }
+
+        // soft contact shadow: longer when he lies down, smaller and fainter the higher he jumps
         let lying = p.lying_down();
         let sh = &self.shadows[lying as usize];
         let (mut sw, mut shh, mut alpha) = (sh.w * s, sh.h * s, 255u8);
@@ -432,7 +543,22 @@ impl Game {
 
         let (pose, fi) = p.frame();
         let (bx, by) = to_screen(p.x - sprites::ANCHOR.0, p.y - p.z + p.wade - sprites::ANCHOR.1);
-        d.push(big(self, Sprite::Boy(p.facing_right, pose, fi), bx, by));
+        let light = self.light_at(p.x, p.y);
+        d.push(big(self, Sprite::Boy(p.facing_right, light, pose, fi), bx, by));
+        if ch.act == Act::Present && !p.carrying && p.kneel == 0.0 && p.wade == 0.0 {
+            // all that is left in his hand: a short end of string
+            let (hx, hy) = Chapter::hand(p);
+            let dir = if p.facing_right { 1.0 } else { -1.0 };
+            let sway = (t * 1.7).sin() * 0.6 - p.vx * 0.03;
+            let lying = p.lying_down();
+            let pts: Vec<(f64, f64)> = (0..=3)
+                .map(|i| {
+                    let i = i as f64;
+                    if lying { (hx + dir * (i * 1.2), hy + 1.0 + i * 0.3) } else { (hx - dir * 0.3 * i + sway * i * 0.4, hy + 1.0 + i) }
+                })
+                .collect();
+            pixel_line(&mut d, &pts, P::SHOE_R[2]);
+        }
         if p.wade > 0.0 {
             // knee-deep: the water closes over his feet, rippling round his legs
             let (fx, fy) = (p.x.round(), (p.y + 1.0).round());
@@ -513,7 +639,7 @@ impl Game {
             };
             pixel_line(&mut d, &pts, P::FLOWER);
             let (sx, sy) = to_screen(kx - 5.0, ky - 5.0);
-            d.push(big(self, Sprite::Prop(Prop::Kite(tilt)), sx, sy));
+            d.push(big(self, Sprite::Prop(Prop::Kite(tilt, ch.act == Act::Present)), sx, sy));
         }
 
         // near-black foreground pines, closer to the viewer => faster parallax
@@ -525,6 +651,9 @@ impl Game {
             let top = 92 + (x as i64 * 7919).rem_euclid(44) as i32;
             let px = ox + ((x as f64 - fx0) * sf).round_ties_even() as i32 - iw.div_euclid(2);
             d.push(Draw::Sprite { sprite: Sprite::Fg(i), x: px, y: oy + top * s, w: iw, h: ih, alpha: 255 });
+        }
+        if self.vignette_at > 0.0 {
+            d.push(Draw::Layer { layer: Layer::Vignette, x: ox, y: oy, w: CW * s, h: CH * s });
         }
         if self.chapter.veil > 0.0 {
             d.push(Draw::Layer { layer: Layer::Veil, x: ox, y: oy, w: CW * s, h: CH * s });
@@ -568,6 +697,7 @@ impl Game {
                         Layer::Back => &self.back,
                         Layer::Front => &self.front,
                         Layer::Veil => &self.veil,
+                        Layer::Vignette => &self.vignette,
                     };
                     stretch(src, x, y, w, h, 255);
                 }

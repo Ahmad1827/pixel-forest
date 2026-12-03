@@ -260,6 +260,46 @@ impl Lighting {
     }
 }
 
+/// The warm light of a memory: every ramp colour moves up the ramp by up to one step
+/// (the lit greens more than the shadows), dithered, so it stays on the palette.
+/// The cool misty grass warms into the meadow's half-light.
+pub fn warm(surf: &mut Canvas, w: f64) {
+    for y in 0..surf.h {
+        for x in 0..surf.w {
+            let i = (y * surf.w + x) as usize;
+            let p = surf.px[i];
+            if p[3] == 0 {
+                continue;
+            }
+            let b = bayer(x as i64, y as i64) as f64;
+            let c = match ramp_of(p) {
+                Some(ri) => {
+                    let amt = w * if ri >= 3 { 1.0 } else { 0.5 };
+                    let step = (amt + b - 0.5).floor().max(0.0) as usize;
+                    P::RAMP[(ri + step).min(P::RAMP.len() - 1)]
+                }
+                None if [p[0], p[1], p[2]] == P::MIST && b < w * 0.8 => P::M1,
+                None => continue,
+            };
+            surf.px[i] = [c[0], c[1], c[2], p[3]];
+        }
+    }
+}
+
+/// Dithered dark edges, strongest in the corners: how a memory is framed.
+pub fn vignette(surf: &mut Canvas, strength: f64) {
+    let (cx, cy) = (surf.w as f64 / 2.0, surf.h as f64 / 2.0);
+    for y in 0..surf.h {
+        for x in 0..surf.w {
+            let (u, v) = ((x as f64 + 0.5 - cx) / cx, (y as f64 + 0.5 - cy) / cy);
+            let e = u * u * 0.8 + v * v;
+            let k = crate::world::smoothstep(0.45, 1.6, e) * strength;
+            let a = if (bayer(x as i64, y as i64) as f64) < k { 255 } else { 0 };
+            surf.set_rgba(x, y, [P::INK[0], P::INK[1], P::INK[2], a]);
+        }
+    }
+}
+
 pub fn ramp_rgba(i: usize) -> [u8; 4] {
     pack(P::RAMP[i])
 }

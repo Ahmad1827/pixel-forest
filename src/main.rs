@@ -65,6 +65,7 @@ async fn main() {
     let back_tex = texture(&game.back);
     let front_tex = texture(&game.front);
     let veil_tex = texture(&game.veil);
+    let vignette_tex = texture(&game.vignette);
 
     let mut dt = 1.0 / 60.0;
     let mut fullscreen = false;
@@ -109,6 +110,9 @@ async fn main() {
         if game.chapter.veil > 0.0 {
             veil_tex.update_from_bytes(CW as u32, CH as u32, game.veil.bytes());
         }
+        if game.chapter.warmth() > 0.0 {
+            vignette_tex.update_from_bytes(CW as u32, CH as u32, game.vignette.bytes());
+        }
 
         // physical framebuffer pixels, so integer scaling stays exact on high-DPI screens
         let dpi = screen_dpi_scale();
@@ -127,6 +131,7 @@ async fn main() {
                         Layer::Back => &back_tex,
                         Layer::Front => &front_tex,
                         Layer::Veil => &veil_tex,
+                        Layer::Vignette => &vignette_tex,
                     };
                     draw_texture_ex(t, x as f32, y as f32, WHITE, DrawTextureParams {
                         dest_size: Some(vec2(w as f32, h as f32)),

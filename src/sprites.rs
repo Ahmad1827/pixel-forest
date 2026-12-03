@@ -181,13 +181,65 @@ pub fn build_foreground() -> Vec<Canvas> {
         .collect()
 }
 
-// ------------------------------------------------------------------ boy
-// All frames share one 17x17 canvas anchored at the feet (x=8, bottom row), so
-// switching poses never shifts him. Facing right; left is a mirror around x=8.
+// --------------------------------------------------------------- lighting
+// Figures and objects are drawn with key colours (palette::material) and then lit the
+// way the trees are: sun from the upper left. An edge open to the upper left steps up
+// its ramp, an edge open to the right steps down, and the whole ramp sinks a step for
+// each level of shade. Unknown colours are left as they are.
+
+/// How much light falls on a figure: 0 sun, 1 open meadow, 2 shade.
+pub const LIGHTS: usize = 3;
+
+pub fn lit(src: &Canvas, light: i32) -> Canvas {
+    let mut out = src.clone();
+    let solid = |x: i32, y: i32| x >= 0 && y >= 0 && x < src.w && y < src.h && src.get(x, y)[3] != 0;
+    for y in 0..src.h {
+        for x in 0..src.w {
+            let p = src.get(x, y);
+            if p[3] == 0 {
+                continue;
+            }
+            let Some((ramp, base)) = P::material([p[0], p[1], p[2]]) else { continue };
+            let mut i = base + light;
+            if light < 2 && (!solid(x - 1, y) || !solid(x, y - 1)) {
+                i -= 1; // catching the sun
+            }
+            if !solid(x + 1, y) {
+                i += 1; // turned away from it
+            }
+            out.set(x, y, ramp[i.clamp(0, 4) as usize]);
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- figures
+// All frames of a figure share one canvas anchored at the feet (x=8, bottom row), so
+// switching poses never shifts it. Facing right; left is a mirror around x=8.
 pub const BOY_W: i32 = 17;
 pub const BOY_H: i32 = 17;
 pub const ANCHOR: (f64, f64) = (8.0, 16.0); // feet: bottom-centre of every frame
-const OLD_DY: i32 = 3; // resting poses are drawn on a 17x14 grid and dropped into the 17x17 frame
+/// The other one: taller, in a long coat. Who they are is left to the player.
+pub const ADULT_H: i32 = 22;
+pub const ADULT_ANCHOR: (f64, f64) = (8.0, 21.0);
+const OLD_DY: i32 = 3; // the boy's resting poses are drawn on a 17x14 grid and dropped into the 17x17 frame
+
+/// Proportions and key colours of a standing figure.
+struct Body {
+    h: i32,
+    head: i32,
+    shoulder: i32,
+    hip: i32,
+    /// rows of coat hanging below the hip
+    coat: i32,
+    long_hair: bool,
+    top: Rgb,
+    top_dark: Rgb,
+    hair: Rgb,
+}
+
+const BOY: Body = Body { h: BOY_H, head: 2, shoulder: 6, hip: 11, coat: 0, long_hair: false, top: P::SHIRT, top_dark: P::SHIRT_DARK, hair: P::HAIR };
+const ADULT: Body = Body { h: ADULT_H, head: 3, shoulder: 7, hip: 13, coat: 3, long_hair: true, top: P::COAT, top_dark: P::COAT_DARK, hair: P::HAIR_LIGHT };
 
 fn rect(s: &mut Canvas, x: i32, y: i32, w: i32, h: i32, c: Rgb) {
     for yy in y..y + h {
@@ -206,29 +258,37 @@ fn line(s: &mut Canvas, a: (i32, i32), b: (i32, i32), col: Rgb) {
     }
 }
 
-/// 3x3 head, top-left at (x, y), facing right: black hair over the back and top.
-fn head(s: &mut Canvas, x: i32, y: i32) {
+/// 3x3 head, top-left at (x, y), facing right: hair over the back and top, a tuft of
+/// fringe; long hair falls to the shoulder.
+fn head(s: &mut Canvas, x: i32, y: i32, hair: Rgb, long: bool) {
     rect(s, x, y, 3, 3, P::SKIN);
-    rect(s, x, y, 3, 1, P::HAIR);
-    rect(s, x, y + 1, 1, 2, P::HAIR);
-    s.set(x + 3, y, P::HAIR); // a tuft of fringe
+    rect(s, x, y, 3, 1, hair);
+    rect(s, x, y + 1, 1, 2, hair);
+    s.set(x + 3, y, hair);
+    if long {
+        s.set(x - 1, y + 1, hair);
+        s.set(x - 1, y + 2, hair);
+        s.set(x - 1, y + 3, hair);
+        s.set(x, y + 3, hair);
+    }
 }
 
 /// One leg: (knee dx, ankle dx, foot lift, extra knee raise).
 type Leg = (i32, i32, i32, i32);
 
-/// Articulated side-view figure facing right, feet on row 16.
+/// Articulated side-view figure facing right, feet on the bottom row.
 /// Hands are (dx, dy) from the shoulder. dy shifts the upper body (positive = lower,
 /// for weight and crouches).
-fn figure(dy: i32, near: Leg, far: Leg, near_hand: (i32, i32), far_hand: (i32, i32), breathe: i32) -> Canvas {
-    let mut s = Canvas::new(BOY_W, BOY_H);
+fn figure(b: &Body, dy: i32, near: Leg, far: Leg, near_hand: (i32, i32), far_hand: (i32, i32), breathe: i32) -> Canvas {
+    let mut s = Canvas::new(BOY_W, b.h);
     let cx = 8;
-    let hip = (cx, 11 + dy);
-    let shoulder = (cx, 6 + dy);
+    let hip = (cx, b.hip + dy);
+    let shoulder = (cx, b.shoulder + dy);
+    let foot = b.h - 1;
 
     let leg = |s: &mut Canvas, spec: Leg, col: Rgb| {
         let (kdx, adx, lift, kup) = spec;
-        let ankle = (cx + adx, 15 - lift);
+        let ankle = (cx + adx, foot - 1 - lift);
         let knee = (cx + kdx, (hip.1 + ankle.1).div_euclid(2) - kup);
         line(s, hip, knee, col);
         line(s, knee, ankle, col);
@@ -241,14 +301,20 @@ fn figure(dy: i32, near: Leg, far: Leg, near_hand: (i32, i32), far_hand: (i32, i
         s.set(end.0, end.1, P::SKIN);
     };
 
-    arm(&mut s, far_hand, P::SHIRT_DARK); // far side first, half hidden by the body
+    arm(&mut s, far_hand, b.top_dark); // far side first, half hidden by the body
     leg(&mut s, far, P::PANTS_DARK);
-    rect(&mut s, cx - 1, 5 + dy, 3, 5, P::SHIRT);
-    rect(&mut s, cx - 1, 10 + dy, 3, 1, P::SHIRT_DARK);
-    rect(&mut s, cx - 1, 11 + dy, 3, 1, P::PANTS);
-    head(&mut s, cx - 1, 2 + dy);
+    rect(&mut s, cx - 1, shoulder.1 - 1, 3, b.hip - b.shoulder, b.top);
+    rect(&mut s, cx - 1, hip.1 - 1, 3, 1, b.top_dark);
+    rect(&mut s, cx - 1, hip.1, 3, 1, P::PANTS);
+    head(&mut s, cx - 1, b.head + dy, b.hair, b.long_hair);
     leg(&mut s, near, P::PANTS);
-    arm(&mut s, near_hand, P::SHIRT_DARK);
+    if b.coat > 0 {
+        // the coat hangs over the thighs and flares a little behind
+        rect(&mut s, cx - 1, hip.1 - 1, 3, b.coat, b.top);
+        rect(&mut s, cx - 1, hip.1 - 1 + b.coat, 3, 1, b.top_dark);
+        s.set(cx - 2, hip.1 - 1 + b.coat, b.top_dark);
+    }
+    arm(&mut s, near_hand, b.top_dark);
     s
 }
 
@@ -263,21 +329,23 @@ const STEP: [Leg; 8] = [
     (1, 0, 2, 1),   // passing: knee forward, foot tucked up
     (1, 2, 1, 0),   // swinging through to reach again
 ];
+/// The longer stride of longer legs.
+const STEP_LONG: [Leg; 8] = [(1, 3, 0, 0), (1, 1, 0, 0), (0, 0, 0, 0), (0, -1, 0, 0), (-1, -3, 0, 0), (0, -2, 1, 0), (1, 0, 2, 1), (1, 2, 1, 0)];
 
-fn walk_frames() -> Vec<Canvas> {
+fn walk_frames(b: &Body, steps: &[Leg; 8], arm: i32) -> Vec<Canvas> {
     (0..8)
         .map(|i| {
-            let (near, far) = (STEP[i], STEP[(i + 4) % 8]);
+            let (near, far) = (steps[i], steps[(i + 4) % 8]);
             let dip = if i == 1 || i == 5 { 1 } else { 0 }; // body sinks a pixel as weight lands
-            let hand_n = ((-near.1).clamp(-2, 2), 3); // arms counter-swing against the legs
-            let hand_f = ((-far.1).clamp(-2, 2), 3);
-            figure(dip, near, far, hand_n, hand_f, 0)
+            let hand_n = ((-near.1).clamp(-2, 2), arm); // arms counter-swing against the legs
+            let hand_f = ((-far.1).clamp(-2, 2), arm);
+            figure(b, dip, near, far, hand_n, hand_f, 0)
         })
         .collect()
 }
 
 fn stand(breathe: i32) -> Canvas {
-    figure(0, (0, 0, 0, 0), (0, -1, 0, 0), (0, 3), (-1, 3), breathe)
+    figure(&BOY, 0, (0, 0, 0, 0), (0, -1, 0, 0), (0, 3), (-1, 3), breathe)
 }
 
 fn drop(old: Canvas) -> Canvas {
@@ -288,7 +356,7 @@ fn drop(old: Canvas) -> Canvas {
 
 fn crouch() -> Canvas {
     let mut s = Canvas::new(BOY_W, 14);
-    head(&mut s, 8, 4);
+    head(&mut s, 8, 4, P::HAIR, false);
     rect(&mut s, 8, 7, 3, 4, P::SHIRT);
     rect(&mut s, 8, 10, 3, 1, P::SHIRT_DARK);
     rect(&mut s, 9, 11, 3, 1, P::PANTS); // thighs forward
@@ -303,7 +371,7 @@ fn crouch() -> Canvas {
 
 fn sit() -> Canvas {
     let mut s = Canvas::new(BOY_W, 14);
-    head(&mut s, 6, 6);
+    head(&mut s, 6, 6, P::HAIR, false);
     rect(&mut s, 6, 9, 3, 4, P::SHIRT);
     rect(&mut s, 6, 12, 3, 1, P::SHIRT_DARK);
     rect(&mut s, 9, 12, 5, 1, P::PANTS); // legs stretched out on the grass
@@ -318,7 +386,7 @@ fn sit() -> Canvas {
 
 fn recline() -> Canvas {
     let mut s = Canvas::new(BOY_W, 14);
-    head(&mut s, 3, 9);
+    head(&mut s, 3, 9, P::HAIR, false);
     rect(&mut s, 5, 10, 2, 3, P::SHIRT);
     rect(&mut s, 7, 11, 2, 2, P::SHIRT);
     rect(&mut s, 5, 12, 4, 1, P::SHIRT_DARK);
@@ -352,22 +420,22 @@ fn lie(breathe: i32) -> Canvas {
 /// under the weight, both arms wrapped round the stone.
 fn carry(dip: i32, near: Leg, far: Leg, breathe: i32) -> Canvas {
     let dy = dip + 1;
-    let mut s = figure(dy, near, far, (1, 3), (2, 3), breathe);
-    // the stone, hugged against his belly: a round lump, pale where the sun hits it
+    let mut s = figure(&BOY, dy, near, far, (1, 3), (2, 3), breathe);
+    // the stone, hugged against his belly (lit with him)
     let y = 8 + dy - breathe;
     for (x, yy, c) in [
-        (9, y, P::SHOE),
-        (10, y, P::MIST),
-        (8, y + 1, P::SHOE),
-        (9, y + 1, P::MIST),
-        (10, y + 1, P::MIST),
-        (11, y + 1, P::D2),
-        (8, y + 2, P::MIST),
-        (9, y + 2, P::MIST),
-        (10, y + 2, P::D2),
-        (11, y + 2, P::D2),
-        (9, y + 3, P::D2),
-        (10, y + 3, P::D2),
+        (9, y, P::STONE),
+        (10, y, P::STONE),
+        (8, y + 1, P::STONE),
+        (9, y + 1, P::STONE),
+        (10, y + 1, P::STONE),
+        (11, y + 1, P::STONE_DARK),
+        (8, y + 2, P::STONE),
+        (9, y + 2, P::MOSS),
+        (10, y + 2, P::STONE_DARK),
+        (11, y + 2, P::STONE_DARK),
+        (9, y + 3, P::STONE_DARK),
+        (10, y + 3, P::STONE_DARK),
     ] {
         s.set(x, yy, c);
     }
@@ -383,6 +451,70 @@ fn carry_walk_frames() -> Vec<Canvas> {
             carry(dip, STEP[i], STEP[(i + 4) % 8], 0)
         })
         .collect()
+}
+
+// the other one's resting poses, on the full 17x22 canvas (ground is row 21)
+fn adult_crouch() -> Canvas {
+    let mut s = Canvas::new(BOY_W, ADULT_H);
+    head(&mut s, 8, 8, P::HAIR_LIGHT, true);
+    rect(&mut s, 8, 11, 3, 6, P::COAT);
+    rect(&mut s, 8, 17, 4, 1, P::COAT_DARK);
+    rect(&mut s, 10, 18, 3, 1, P::PANTS); // thighs forward
+    rect(&mut s, 12, 19, 1, 2, P::PANTS);
+    rect(&mut s, 8, 18, 1, 3, P::PANTS_DARK);
+    rect(&mut s, 8, 21, 2, 1, P::SHOE);
+    rect(&mut s, 12, 21, 2, 1, P::SHOE);
+    s.set(11, 15, P::SKIN); // hand on knee
+    s
+}
+
+fn adult_sit() -> Canvas {
+    let mut s = Canvas::new(BOY_W, ADULT_H);
+    head(&mut s, 6, 10, P::HAIR_LIGHT, true);
+    rect(&mut s, 6, 13, 3, 6, P::COAT);
+    rect(&mut s, 6, 19, 5, 1, P::COAT_DARK); // the coat spread on the grass
+    rect(&mut s, 9, 20, 7, 1, P::PANTS);
+    rect(&mut s, 9, 21, 7, 1, P::PANTS_DARK);
+    s.set(16, 20, P::SHOE);
+    s.set(16, 21, P::SHOE);
+    for y in 14..=17 {
+        s.set(5, y, P::COAT_DARK); // arm propped behind
+    }
+    s.set(4, 18, P::COAT_DARK);
+    s.set(4, 19, P::SKIN);
+    s
+}
+
+fn adult_recline() -> Canvas {
+    let mut s = Canvas::new(BOY_W, ADULT_H);
+    head(&mut s, 3, 15, P::HAIR_LIGHT, true);
+    rect(&mut s, 5, 16, 3, 4, P::COAT);
+    rect(&mut s, 8, 17, 3, 3, P::COAT);
+    rect(&mut s, 5, 20, 6, 1, P::COAT_DARK);
+    rect(&mut s, 11, 20, 5, 1, P::PANTS);
+    rect(&mut s, 11, 21, 5, 1, P::PANTS_DARK);
+    s.set(16, 20, P::SHOE);
+    s.set(16, 21, P::SHOE);
+    s.set(3, 20, P::COAT_DARK); // elbow in the grass
+    s.set(3, 21, P::SKIN);
+    s
+}
+
+fn adult_lie(breathe: i32) -> Canvas {
+    let mut s = Canvas::new(BOY_W, ADULT_H);
+    let y = 17;
+    rect(&mut s, 0, y + 1, 2, 3, P::HAIR_LIGHT); // hair spread in the grass
+    s.set(1, y, P::HAIR_LIGHT);
+    rect(&mut s, 2, y + 1, 1, 2, P::SKIN);
+    rect(&mut s, 3, y + 1 - breathe, 7, 3 + breathe, P::COAT);
+    rect(&mut s, 3, y + 3, 7, 1, P::COAT_DARK);
+    s.set(6, y + 1 - breathe, P::SKIN); // a hand on the chest
+    rect(&mut s, 10, y + 2, 4, 2, P::PANTS);
+    rect(&mut s, 14, y + 3, 2, 2, P::PANTS);
+    rect(&mut s, 11, y + 3, 3, 1, P::PANTS_DARK);
+    s.set(16, y + 3, P::SHOE);
+    s.set(16, y + 4, P::SHOE);
+    s
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -418,34 +550,102 @@ pub const POSES: [Pose; 13] = [
     Pose::CarryStand,
     Pose::Reach,
 ];
+/// The poses the other one has.
+pub const ADULT_POSES: [Pose; 6] = [Pose::Walk, Pose::Stand, Pose::Crouch, Pose::Sit, Pose::Recline, Pose::Lie];
 
-/// Frames for one facing direction: pose -> list of 17x17 canvases (feet at ANCHOR).
+/// Frames for one facing direction and light: pose -> list of canvases (feet at the anchor).
 pub type BoyFrames = HashMap<Pose, Vec<Canvas>>;
 
-/// [right, left]
-pub fn build_boy() -> [BoyFrames; 2] {
+/// Index into a lit frame set.
+pub fn lit_index(right: bool, light: u8) -> usize {
+    (!right) as usize * LIGHTS + light as usize
+}
+
+/// Mirror the right-facing key frames, then light both sides at every light level
+/// (after mirroring: the sun stays in the upper left whichever way he faces).
+fn lit_set(right: BoyFrames) -> Vec<BoyFrames> {
+    let left: BoyFrames = right.iter().map(|(k, v)| (*k, v.iter().map(Canvas::flipped_h).collect())).collect();
+    let mut out = Vec::new();
+    for side in [&right, &left] {
+        for l in 0..LIGHTS {
+            out.push(side.iter().map(|(k, v)| (*k, v.iter().map(|c| lit(c, l as i32)).collect())).collect());
+        }
+    }
+    out
+}
+
+/// The boy's frames, indexed by `lit_index`.
+pub fn build_boy() -> Vec<BoyFrames> {
     let mut right: BoyFrames = HashMap::new();
-    right.insert(Pose::Walk, walk_frames());
+    right.insert(Pose::Walk, walk_frames(&BOY, &STEP, 3));
     right.insert(Pose::Stand, vec![stand(0), stand(1)]);
     right.insert(Pose::Crouch, vec![drop(crouch())]);
     right.insert(Pose::Sit, vec![drop(sit())]);
     right.insert(Pose::Recline, vec![drop(recline())]);
     right.insert(Pose::Lie, vec![drop(lie(0)), drop(lie(1))]);
     // anticipation: knees bend, arms swing back
-    right.insert(Pose::JumpCrouch, vec![figure(2, (2, 0, 0, 0), (1, -1, 0, 0), (-2, 2), (-3, 2), 0)]);
+    right.insert(Pose::JumpCrouch, vec![figure(&BOY, 2, (2, 0, 0, 0), (1, -1, 0, 0), (-2, 2), (-3, 2), 0)]);
     // take-off / rising: body stretched, arms thrown up, back leg trailing
-    right.insert(Pose::JumpRise, vec![figure(-1, (0, 1, 1, 0), (-1, -2, 2, 0), (1, -4), (-1, -3), 0)]);
+    right.insert(Pose::JumpRise, vec![figure(&BOY, -1, (0, 1, 1, 0), (-1, -2, 2, 0), (1, -4), (-1, -3), 0)]);
     // top of the arc and falling: knees tucked, arms out for balance
-    right.insert(Pose::JumpFall, vec![figure(0, (2, 1, 2, 1), (1, -1, 2, 1), (2, -1), (-2, -1), 0)]);
+    right.insert(Pose::JumpFall, vec![figure(&BOY, 0, (2, 1, 2, 1), (1, -1, 2, 1), (2, -1), (-2, -1), 0)]);
     // landing squash: knees absorb it, arms forward
-    right.insert(Pose::JumpLand, vec![figure(2, (2, 1, 0, 0), (1, -1, 0, 0), (2, 2), (1, 2), 0)]);
+    right.insert(Pose::JumpLand, vec![figure(&BOY, 2, (2, 1, 0, 0), (1, -1, 0, 0), (2, 2), (1, 2), 0)]);
     right.insert(Pose::CarryWalk, carry_walk_frames());
     let still = (0, 0, 0, 0);
     right.insert(Pose::CarryStand, vec![carry(0, still, (0, -1, 0, 0), 0), carry(0, still, (0, -1, 0, 0), 1)]);
-    // reaching after the kite: up on his toes, arms high (two frames: stretch, strain)
-    right.insert(Pose::Reach, vec![figure(-1, (0, 0, 1, 0), (0, -1, 1, 0), (1, -5), (2, -5), 0), figure(-1, (0, 0, 1, 0), (0, -1, 1, 0), (2, -5), (1, -5), 0)]);
-    let left = right.iter().map(|(k, v)| (*k, v.iter().map(Canvas::flipped_h).collect())).collect();
-    [right, left]
+    // reaching after something: up on his toes, arms high (two frames: stretch, strain)
+    right.insert(
+        Pose::Reach,
+        vec![
+            figure(&BOY, -1, (0, 0, 1, 0), (0, -1, 1, 0), (1, -5), (2, -5), 0),
+            figure(&BOY, -1, (0, 0, 1, 0), (0, -1, 1, 0), (2, -5), (1, -5), 0),
+        ],
+    );
+    lit_set(right)
+}
+
+/// The other one's frames, indexed by `lit_index`.
+pub fn build_adult() -> Vec<BoyFrames> {
+    let mut right: BoyFrames = HashMap::new();
+    right.insert(Pose::Walk, walk_frames(&ADULT, &STEP_LONG, 5));
+    let stand = |b| figure(&ADULT, 0, (0, 0, 0, 0), (0, -1, 0, 0), (0, 5), (-1, 5), b);
+    right.insert(Pose::Stand, vec![stand(0), stand(1)]);
+    right.insert(Pose::Crouch, vec![adult_crouch()]);
+    right.insert(Pose::Sit, vec![adult_sit()]);
+    right.insert(Pose::Recline, vec![adult_recline()]);
+    right.insert(Pose::Lie, vec![adult_lie(0), adult_lie(1)]);
+    lit_set(right)
+}
+
+/// How much of a remembered figure shows.
+pub const GHOST_LEVELS: u8 = 4;
+
+/// The poses the other one is remembered in.
+pub const GHOST_POSES: [Pose; 3] = [Pose::Lie, Pose::Stand, Pose::Crouch];
+
+/// The other one as he remembers them: in the sun, with only `level` quarters of the
+/// pixels there (ordered dither). [(facing right, level, pose, frame)]
+pub fn build_ghosts(adult: &[BoyFrames]) -> HashMap<(bool, u8, Pose, usize), Canvas> {
+    let mut out = HashMap::new();
+    for right in [true, false] {
+        for pose in GHOST_POSES {
+        for (i, c) in adult[lit_index(right, 0)][&pose].iter().enumerate() {
+            for level in 1..=GHOST_LEVELS {
+                let mut g = c.clone();
+                for y in 0..g.h {
+                    for x in 0..g.w {
+                        if crate::lighting::bayer(x as i64, y as i64) >= level as f32 / GHOST_LEVELS as f32 {
+                            g.set_rgba(x, y, [0, 0, 0, 0]);
+                        }
+                    }
+                }
+                out.insert((right, level, pose, i), g);
+            }
+        }
+        }
+    }
+    out
 }
 
 // --------------------------------------------------------------- grass tufts
@@ -483,9 +683,9 @@ pub fn build_tufts() -> HashMap<TuftKey, Canvas> {
 }
 
 /// Soft two-tone contact shadows (game-pixel ellipses), stretched toward the
-/// lower right because the sun is in the upper left. [stand, lie]
-pub fn build_shadows() -> [Canvas; 2] {
-    [(11, 4), (20, 5)].map(|(w, h)| {
+/// lower right because the sun is in the upper left. [stand, lie, the other one lying]
+pub fn build_shadows() -> [Canvas; 3] {
+    [(11, 4), (20, 5), (23, 5)].map(|(w, h)| {
         let mut s = Canvas::new(w, h);
         let (wf, hf) = (w as f64, h as f64);
         for y in 0..h {
@@ -504,31 +704,34 @@ pub fn build_shadows() -> [Canvas; 2] {
 }
 
 // ------------------------------------------------------------------ stones
-/// A mossy stone lit from the upper left: pale top, grey-green body, dark underside.
+/// A weathered stone lit from the upper left: rounded, moss on its sunny shoulder,
+/// darker underneath and on the right.
 pub fn rock(w: i32, h: i32) -> Canvas {
     let mut s = Canvas::new(w, h);
     for y in 0..h {
-        let inset = if (y == 0 || y == h - 1) && w >= 4 { 1 } else { 0 };
-        for x in inset..w - inset {
-            let col = if y == h - 1 {
-                P::D2
-            } else if (y == 0 && x < (w + 1) / 2) || (x == inset && y == 1 && h > 2) {
-                P::SHOE
-            } else if x >= w - 1 - inset && y > 0 {
-                P::D2
+        let (l, r) = match y {
+            0 if w >= 4 => (1, 1 + (w >= 6) as i32),
+            _ if y == h - 1 && w >= 5 => (1, 0),
+            _ => (0, 0),
+        };
+        for x in l..w - r {
+            let col = if y == h - 1 || (x == w - 1 - r && y > 0) {
+                P::STONE_DARK
+            } else if y == 0 && w >= 5 && x < l + (w + 2) / 4 {
+                P::MOSS
             } else {
-                P::MIST
+                P::STONE
             };
             s.set(x, y, col);
         }
     }
-    s
+    lit(&s, 1)
 }
 
 /// The flat stepping stone in the brook (wet underside).
 pub fn stepping_stone() -> Canvas {
     let mut s = rock(7, 4);
-    for x in 1..6 {
+    for x in 1..7 {
         s.set(x, 3, P::D1);
     }
     s
@@ -551,9 +754,9 @@ pub fn cairn(n: usize) -> Canvas {
 }
 
 // --------------------------------------------------------------------- kite
-/// The red kite, 9x12, leaning -1/0/1 with the wind: lit half left, shaded half right,
-/// a pale edge where the sun catches it.
-pub fn kite(tilt: i32) -> Canvas {
+/// The kite, 11x12, leaning -1/0/1 with the wind: the same red as his shirt, lit half
+/// left, shaded half right. Worn: years later, faded, with a tear in the shaded half.
+pub fn kite(tilt: i32, worn: bool) -> Canvas {
     let mut s = Canvas::new(11, 12);
     for r in 0..12 {
         let half = if r <= 4 { r as f64 } else { 4.0 - (r - 4) as f64 * 4.0 / 7.5 };
@@ -561,20 +764,23 @@ pub fn kite(tilt: i32) -> Canvas {
         let shift = ((tilt * (r - 5)) as f64 / 4.0).round_ties_even() as i32;
         let c = 5 - shift;
         for x in c - half..=c + half {
-            let col = if x == c - half && r <= 4 && r > 0 {
-                P::SKIN
-            } else if x < c || (x == c && r < 5) {
-                P::SHIRT
-            } else {
-                P::SHIRT_DARK
-            };
+            let col = if x < c || (x == c && r < 5) { P::SHIRT } else { P::SHIRT_DARK };
             s.set(x, r, col);
         }
+        if worn && (4..=6).contains(&r) {
+            // the tear: a ragged notch, the spar showing through
+            let notch = c + half - (r == 5) as i32;
+            s.set_rgba(notch, r, [0, 0, 0, 0]);
+            if r == 5 {
+                s.set_rgba(notch + 1, r, [0, 0, 0, 0]);
+                s.set(notch - 1, r, P::SHOE);
+            }
+        }
     }
-    s
+    lit(&s, if worn { 1 } else { 0 })
 }
 
-/// The kite lying in the grass, seen from above at a slant.
+/// The kite lying in the grass, seen from above at a slant (only ever the worn one).
 pub fn kite_flat() -> Canvas {
     let mut s = Canvas::new(9, 3);
     for x in 3..6 {
@@ -586,7 +792,8 @@ pub fn kite_flat() -> Canvas {
     for x in 3..7 {
         s.set(x, 2, P::SHIRT_DARK);
     }
-    s
+    s.set_rgba(6, 1, [0, 0, 0, 0]); // the tear
+    lit(&s, 1)
 }
 
 /// Its shadow on the ground.
