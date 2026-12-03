@@ -18,7 +18,12 @@ be added and nothing happens.
 
 Lying still anywhere, he remembers: the light warms and the other one is there again, wherever that
 place keeps them: beside him in the grass, standing in the brook where the stone is missing, under the
-pine looking up, kneeling at the cairn. The further downhill, the fainter it gets. Then the meadow
+pine looking up, kneeling at the cairn. The further downhill, the fainter it gets. When he gets up,
+they don't go at once: they turn and watch him walk away, and only then fade.
+
+At the edge of the wood he stops once and looks back up the hill. Lie down there and it all comes back
+one last time, as clearly as on the hilltop: the other one sits up, looks at him a while, lies back down
+and is gone while he is still lying there. After that, lying still brings nothing back. Then the meadow
 closes into the dark forest and the picture fades.
 
 Run: `cargo run --release -- [seed]` (the release binary is `target/release/pixel-forest`).
