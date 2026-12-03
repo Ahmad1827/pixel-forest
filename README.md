@@ -8,11 +8,18 @@ pines, sunlight pours in from the top-left, and near-black foreground pines fram
 only walks left/right (right is downhill, left uphill). The game is a descent: the further down he
 goes, the more he has to let go of.
 
-**Chapter 1, the Meadow (wanting).** He wakes on the hilltop holding a kite; when he gets up, a gust
-takes it and it drifts away downhill. Following it: a brook with one stepping stone missing (carry a
-stone there and let it go), the lone pine the kite gets caught in (no jump reaches it; only lying
-still brings the wind that frees it), and a cairn at the edge of the wood that anyone may add a stone
-to. Then the meadow closes into the dark forest and the picture fades.
+**Chapter 1, the Meadow (wanting).** It opens in the past, in warm late light: he flies a red kite
+on the hilltop with a taller figure who is never explained, and stand still and they lie down in the
+grass together. The picture goes dark, and he wakes alone on the same hilltop, a broken end of string
+in his hand, the kite far off downhill. Following it: a brook with one stepping stone missing (carry a
+stone there and let it go), the lone pine the kite gets caught in (no jump reaches it; only lying still
+brings the wind that frees it, and the wind takes it on into the wood), and a cairn where a stone can
+be added and nothing happens.
+
+Lying still anywhere, he remembers: the light warms and the other one is there again, wherever that
+place keeps them: beside him in the grass, standing in the brook where the stone is missing, under the
+pine looking up, kneeling at the cairn. The further downhill, the fainter it gets. Then the meadow
+closes into the dark forest and the picture fades.
 
 Run: `cargo run --release -- [seed]` (the release binary is `target/release/pixel-forest`).
 Controls: A/D or arrows walk, Space/W/Up jump, E/S/Down pick up or put down, F11 fullscreen,
