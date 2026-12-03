@@ -1,12 +1,22 @@
-//! Chapter 1, the Meadow: wanting.
+//! Chapter 1, the Meadow: what is behind him.
 //!
-//! He wakes on the hilltop holding a kite. When he gets up, a gust takes it and it
-//! drifts away downhill. Following it he meets three small things:
+//! It opens in the past, late and golden: on the hilltop he flies the red kite, and
+//! someone taller stays near him. Who they are is never said. Stand still and they
+//! lie down in the grass together. The picture goes dark.
+//!
+//! It comes back cooler. He lies on the same hilltop alone, holding a short end of
+//! broken string; the kite, faded and torn, is far off downhill on the wind.
+//! Following it he meets:
 //!
 //! * a brook with one stepping stone missing: carry a stone to it and let it go;
-//! * the lone pine the kite is caught in: no jump reaches it, only lying still
-//!   brings the wind that frees it;
+//! * the lone pine the kite is caught in: no jump reaches it. Lying still brings the
+//!   wind that frees it, and the wind takes it on into the dark wood. It is not his
+//!   to keep;
 //! * a cairn at the edge of the forest: anyone may add a stone. Nothing happens.
+//!
+//! Wherever he lies still for a while, he remembers: the light warms and the other
+//! one is lying beside him again, until he gets up. The further downhill he goes, the
+//! fainter that is. Going back up the hill finds only grass.
 //!
 //! Then the meadow closes into the dark wood and the picture fades.
 //! No text anywhere; everything is told by the world.
@@ -40,6 +50,19 @@ const PINE_KITE_Z: f64 = 74.0; // and holds the kite this high
 const STILL_WIND: f64 = 1.2; // seconds lying still before the wind starts to rise
 const STILL_FREE: f64 = 5.4; // ... and before it frees the kite
 
+/// In the past he stays on the hilltop.
+pub const PAST_RIGHT: f64 = 70.0;
+const PAST_LEFT: f64 = -60.0;
+/// Seconds lying there together before the picture goes dark.
+const TOGETHER: f64 = 3.6;
+/// If he never rests, the past ends anyway.
+const PAST_MAX: f64 = 80.0;
+const CUT_DARK: f64 = 2.8; // fading out of the past
+const CUT_HOLD: f64 = 1.6; // black
+/// How far behind him (up the slope, into the picture) the other one walks and lies.
+pub const BESIDE: f64 = 5.0;
+const REMEMBER_AFTER: f64 = 2.2; // seconds lying still before the memory comes
+
 /// Where the walker's feet are at x.
 fn feet_y(world: &World, x: f64) -> f64 {
     world.path_y(x) + FOOT_Y
@@ -57,6 +80,17 @@ pub fn shape(seed: i64) -> Shape {
         extra_trees: vec![Tree { x: PINE_X as i32, y: pine_y as i32, v: 5, tone: 5, rim: 0 }],
         clear: vec![(PINE_X, pine_y, 20.0), (CAIRN_X, cairn_y, 16.0)],
     }
+}
+
+/// Which part of the chapter is playing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Act {
+    /// the opening, on the hilltop with the other one
+    Past,
+    /// the picture going dark between the two
+    Cut,
+    /// alone, afterwards
+    Present,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -123,6 +157,14 @@ enum Pending {
 }
 
 pub struct Chapter {
+    pub act: Act,
+    /// the other one (only there in the past)
+    pub companion: Player,
+    together: f64,
+    cut_t: f64,
+    /// 0..1: how strongly he remembers right now (present only)
+    pub memory: f64,
+    lain: f64,
     pub kite: Kite,
     pub stones: Vec<Stone>,
     pub slots: Vec<Slot>,
@@ -174,6 +216,12 @@ impl Chapter {
         }
         let pine = world.shape.as_ref().unwrap().extra_trees[0];
         Chapter {
+            act: Act::Past,
+            companion: Player::standing(player.x - 4.0, world),
+            together: 0.0,
+            cut_t: 0.0,
+            memory: 0.0,
+            lain: 0.0,
             kite: Kite {
                 x: player.x + 30.0,
                 y: player.y - 22.0,
@@ -253,6 +301,9 @@ impl Chapter {
         if self.ended || self.veil > 0.0 && player.x > END_X {
             return (1, false); // walking on into the dark
         }
+        if self.act == Act::Cut {
+            return (0, false);
+        }
         match self.returning {
             Some(x) => (if x > player.x { 1 } else { -1 }, false),
             None => (dx, jump),
@@ -264,10 +315,25 @@ impl Chapter {
         self.t += dt;
         let t = self.t;
 
+        match self.act {
+            Act::Past => self.update_past(dt, player, world, flecks),
+            Act::Cut => {
+                self.cut_t += dt;
+                self.veil = (self.cut_t / CUT_DARK).min(1.0);
+                self.update_kite(dt, player, world);
+                if self.cut_t > CUT_DARK + CUT_HOLD {
+                    self.begin_present(player, world);
+                }
+                return;
+            }
+            Act::Present => self.update_memory(dt, player),
+        }
+
         // ---- ground: the hilltop behind him, the brook in front
-        if player.x < LEFT_WALL {
-            player.x = LEFT_WALL;
-            player.vx = player.vx.max(0.0);
+        let (left, right) = if self.act == Act::Past { (PAST_LEFT, PAST_RIGHT) } else { (LEFT_WALL, f64::INFINITY) };
+        if player.x < left || player.x > right {
+            player.x = player.x.clamp(left, right);
+            player.vx = 0.0;
             player.y = feet_y(world, player.x);
         }
         if player.events.iter().any(|e| e.kind == EventKind::Takeoff) {
@@ -342,14 +408,79 @@ impl Chapter {
         self.gust += (target - self.gust).clamp(-rate * dt, rate * dt);
 
         // ---- the opening and the ending
-        if player.x > END_X {
+        if self.act == Act::Past {
+            self.veil = (self.veil - dt / 2.5).max(0.0);
+        } else if player.x > END_X {
             self.veil = (self.veil + dt / 3.5).min(1.0);
             if self.veil >= 1.0 {
                 self.ended = true;
             }
         } else {
-            self.veil = (self.veil - dt / 2.5).max(0.0);
+            self.veil = (self.veil - dt / 3.5).max(0.0);
         }
+    }
+
+    /// The past: the other one stays near him, and lies down when he does.
+    fn update_past(&mut self, dt: f64, player: &Player, world: &World, flecks: &mut Flecks) {
+        let c = &mut self.companion;
+        // a step behind him, a little uphill; they only move once he is a few steps off
+        let to = player.x - 4.0;
+        let off = to - c.x;
+        let walking = c.state == State::Walking;
+        let dx = if off.abs() > if walking { 2.0 } else { 9.0 } { off.signum() as i32 } else { 0 };
+        c.update(dt, dx, world, false);
+        if dx == 0 && c.state != State::Walking {
+            c.facing_right = player.facing_right; // looking the same way he is
+        }
+        for &(x, y, d) in &c.steps {
+            flecks.kick(x, y - BESIDE, d, world.sun(x, y) > 0.35);
+        }
+        let both = player.state == State::Lying && c.state == State::Lying;
+        self.together = if both { self.together + dt } else { 0.0 };
+        if self.together > TOGETHER || self.t > PAST_MAX {
+            self.act = Act::Cut;
+            self.cut_t = 0.0;
+        }
+    }
+
+    /// Afterwards: alone on the same hilltop, the kite far off on the wind.
+    fn begin_present(&mut self, player: &mut Player, world: &World) {
+        *player = Player::new(0.0, world);
+        self.act = Act::Present;
+        self.veil = 1.0;
+        self.stood = 0.0;
+        self.last_dry = player.x;
+        let k = &mut self.kite;
+        k.state = KiteState::Flying;
+        k.leg = 0;
+        k.x = 140.0;
+        k.y = world.path_y(k.x) - 12.0;
+        k.z = 66.0;
+        self.gust(0.7, 3.0);
+    }
+
+    /// Lying still, he remembers. Less of it comes back the further down he is.
+    fn update_memory(&mut self, dt: f64, player: &Player) {
+        self.lain = if player.state == State::Lying { self.lain + dt } else { 0.0 };
+        let target = if self.lain > REMEMBER_AFTER { memory_cap(player.x) } else { 0.0 };
+        let rate = if target > self.memory { 0.3 } else { 1.6 };
+        self.memory += (target - self.memory).clamp(-rate * dt, rate * dt);
+    }
+
+    /// How warm the picture is: all of it in the past, as much as he remembers afterwards.
+    pub fn warmth(&self) -> f64 {
+        match self.act {
+            Act::Past | Act::Cut => 1.0,
+            Act::Present => self.memory * 0.85,
+        }
+    }
+
+    /// How much of the other one shows beside him (0 none .. GHOST_LEVELS).
+    pub fn ghost_level(&self) -> u8 {
+        if self.act != Act::Present {
+            return 0;
+        }
+        ((self.memory - 0.15) / 0.75 * crate::sprites::GHOST_LEVELS as f64).ceil().clamp(0.0, crate::sprites::GHOST_LEVELS as f64) as u8
     }
 
     fn handle_stones(&mut self, dt: f64, act: bool, player: &mut Player, world: &World, flecks: &mut Flecks) {
@@ -457,14 +588,6 @@ impl Chapter {
                 k.x += (tx - k.x) * e;
                 k.y += (ty - k.y) * e;
                 k.z += (tz - k.z) * e;
-                // the first gust after he gets up takes it out of his hand
-                if self.stood > 1.1 || player.x > 16.0 {
-                    k.state = KiteState::Flying;
-                    k.leg = 0;
-                    player.reach = 0.9;
-                    self.gust_peak = 1.0;
-                    self.gust_hold = 2.6;
-                }
             }
             KiteState::Flying => {
                 let (tx, tz) = match k.leg {
@@ -526,6 +649,11 @@ impl Chapter {
         let d = if player.facing_right { 1.0 } else { -1.0 };
         (player.x + hx * d, player.y - player.z + hy)
     }
+}
+
+/// The most he can remember at x: all of it on the hilltop, a little by the forest.
+fn memory_cap(x: f64) -> f64 {
+    1.0 - 0.75 * smoothstep(0.0, CAIRN_X, x) - 0.25 * smoothstep(CAIRN_X, END_X, x)
 }
 
 /// Splash colours for water at (x, y): bright in the sun, cool in the shade.

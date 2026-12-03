@@ -9,9 +9,10 @@ fn main() {
     let out = std::env::args().nth(1).unwrap_or_else(|| "tools/sprite_sheet.png".into());
     let trees = sprites::build_trees();
     let boy = sprites::build_boy();
+    let adult = sprites::build_adult();
     let fg = sprites::build_foreground();
     let tufts = sprites::build_tufts();
-    let mut sheet = Canvas::new(1400, 1640);
+    let mut sheet = Canvas::new(1400, 2000);
     sheet.fill([P::BG[0], P::BG[1], P::BG[2], 255]);
 
     // two rows of trees: every tone and rim of one shape, a small and a big size
@@ -28,25 +29,30 @@ fn main() {
         }
         y += row_h + 8;
     }
-    // the walker: every pose, facing right then left
-    for frames in &boy {
-        let mut x = 6;
-        for pose in POSES {
-            for f in &frames[&pose] {
-                if x + f.w * 5 > sheet.w {
-                    x = 6;
-                    y += 17 * 5 + 8;
+    // the walker facing right in sun, meadow and shade, then left in the sun;
+    // the other one the same way
+    for (set, poses, h) in [(&boy, &POSES[..], sprites::BOY_H), (&adult, &sprites::ADULT_POSES[..], sprites::ADULT_H)] {
+        for (right, light) in [(true, 0), (true, 1), (true, 2), (false, 0)] {
+            let frames = &set[sprites::lit_index(right, light)];
+            let mut x = 6;
+            for &pose in poses {
+                for f in &frames[&pose] {
+                    if x + f.w * 4 > sheet.w {
+                        x = 6;
+                        y += h * 4 + 6;
+                    }
+                    sheet.blit(&f.scaled(4), x, y);
+                    x += f.w * 4 + 6;
                 }
-                sheet.blit(&f.scaled(5), x, y);
-                x += f.w * 5 + 8;
             }
+            y += h * 4 + 6;
         }
-        y += 17 * 5 + 8;
     }
     // the chapter's things: stones, the cairn as it grows, the kite
     let mut props = vec![sprites::rock(5, 3), sprites::stepping_stone()];
     props.extend((0..=sprites::CAIRN_MAX).map(sprites::cairn));
-    props.extend((-1..=1).map(sprites::kite));
+    props.extend((-1..=1).map(|t| sprites::kite(t, false)));
+    props.extend((-1..=1).map(|t| sprites::kite(t, true)));
     props.extend([sprites::kite_flat(), sprites::kite_shadow()]);
     let mut x = 6;
     for p in &props {

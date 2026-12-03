@@ -1,14 +1,16 @@
 //! A player that plays Chapter 1 by itself (PF_DEMO=1, and the headless
-//! `chapter_run` check). It also tries what a real player would: jumping the brook
-//! without the stone, standing under the pine, and so on. It names the moments
-//! worth a screenshot in `shot`.
+//! `chapter_run` check). It also tries what a real player would: wandering off in
+//! the past, jumping the brook without the stone, standing under the pine, and so
+//! on. It names the moments worth a screenshot in `shot`.
 
-use crate::chapter::{KiteState, StoneAt, CAIRN_X, PINE_X, START_STONE};
+use crate::chapter::{Act, KiteState, StoneAt, CAIRN_X, PAST_RIGHT, PINE_X, START_STONE};
 use crate::player::{Jump, State};
 use crate::render::Game;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Step {
+    Past,
+    RestTogether,
     Wake,
     TryTheBrook,
     Splashed,
@@ -39,7 +41,7 @@ impl Default for Autopilot {
 
 impl Autopilot {
     pub fn new() -> Self {
-        Autopilot { step: Step::Wake, since: 0.0, last_t: 0.0, seen: Vec::new(), shot: None, log: Vec::new() }
+        Autopilot { step: Step::Past, since: 0.0, last_t: 0.0, seen: Vec::new(), shot: None, log: Vec::new() }
     }
 
     fn go(&mut self, s: Step, t: f64) {
@@ -66,31 +68,49 @@ impl Autopilot {
         let grounded = p.jump.is_none() && p.kneel == 0.0;
         let toward = |x: f64| if (x - p.x).abs() < 1.5 { 0 } else if x > p.x { 1 } else { -1 };
         let edge = grounded && ch.dry(&g.world, p.x) && !ch.dry(&g.world, p.x + 4.0);
-        if p.reach > 0.0 {
-            self.snap("02_the_kite_slips_away");
-        }
         if p.wade > 0.0 {
-            self.snap("04_fell_in_the_brook");
+            self.snap("06_fell_in_the_brook");
         }
         if k.state == KiteState::Caught && ch.gust > 0.6 {
-            self.snap("09_the_wind_comes");
+            self.snap("11_the_wind_comes");
         }
         match self.step {
-            Step::Wake => {
-                if t > 1.0 {
-                    self.snap("00_waking_with_the_kite");
+            Step::Past => {
+                // fly the kite about the hilltop, run to the edge of it, come back
+                if self.since > 2.0 {
+                    self.snap("00_the_past");
                 }
-                if t > 3.0 {
+                if p.x >= PAST_RIGHT - 1.0 {
+                    self.snap("01_as_far_as_the_hill_goes");
+                    self.go(Step::RestTogether, t);
+                }
+                (1, false, false)
+            }
+            Step::RestTogether => {
+                if ch.companion.lying_down() && p.lying_down() {
+                    self.snap("02_lying_together");
+                }
+                if ch.act == Act::Present {
+                    self.go(Step::Wake, t);
+                }
+                let dx = if self.since < 1.6 { -1 } else { 0 };
+                (dx, false, false)
+            }
+            Step::Wake => {
+                if self.since > 3.4 {
+                    self.snap("03_alone");
+                }
+                if ch.memory > 0.7 {
+                    self.snap("04_remembering");
                     self.go(Step::TryTheBrook, t);
                 }
                 (0, false, false)
             }
             Step::TryTheBrook => {
-                if t > 4.6 {
-                    self.snap("01_walking_with_the_kite");
+                if self.since > 1.0 && ch.memory < 0.05 && p.state == State::Walking {
+                    self.snap("05_the_kite_far_off");
                 }
                 if edge && p.state == State::Walking {
-                    self.snap("03_the_brook");
                     // first a running jump without the stone: it is too far
                     return (1, true, false);
                 }
@@ -115,10 +135,10 @@ impl Autopilot {
             }
             Step::CarryToBrook => {
                 if self.since > 1.5 {
-                    self.snap("05_carrying_the_stone");
+                    self.snap("07_carrying_the_stone");
                 }
                 if ch.slots[0].filled {
-                    self.snap("06_the_missing_stone");
+                    self.snap("08_the_missing_stone");
                     self.go(Step::Cross, t);
                     return (0, false, false);
                 }
@@ -129,7 +149,7 @@ impl Autopilot {
             }
             Step::Cross => {
                 if p.jump == Some(Jump::Air) && self.since > 1.0 {
-                    self.snap("07_stepping_stones");
+                    self.snap("09_stepping_stones");
                 }
                 if p.x > ch.slots[2].x + 12.0 {
                     self.go(Step::FollowKite, t);
@@ -138,7 +158,7 @@ impl Autopilot {
             }
             Step::FollowKite => {
                 if k.state == KiteState::Caught {
-                    self.snap("08_caught_in_the_pine");
+                    self.snap("10_caught_in_the_pine");
                 }
                 if k.state == KiteState::Caught && p.x > PINE_X - 20.0 {
                     self.go(Step::WaitUnderPine, t);
@@ -151,8 +171,11 @@ impl Autopilot {
                 if self.since < 1.0 && grounded {
                     return (0, true, false);
                 }
+                if ch.ghost_level() >= 2 {
+                    self.snap("12_beside_him_again");
+                }
                 if k.state == KiteState::Flying {
-                    self.snap("10_freed");
+                    self.snap("13_freed");
                 }
                 if k.state == KiteState::Flying && self.since > 2.0 && ch.gust > 0.2 {
                     self.go(Step::TakeAStone, t);
@@ -171,7 +194,7 @@ impl Autopilot {
             Step::ToCairn => {
                 if !p.carrying && p.kneel == 0.0 {
                     if self.since > 0.8 {
-                        self.snap("11_the_cairn");
+                        self.snap("14_the_cairn");
                     }
                     if self.since > 1.6 {
                         self.go(Step::IntoTheWood, t);
@@ -183,7 +206,7 @@ impl Autopilot {
             }
             Step::IntoTheWood => {
                 if ch.veil > 0.3 {
-                    self.snap("12_into_the_wood");
+                    self.snap("15_into_the_wood");
                 }
                 (1, false, false)
             }
