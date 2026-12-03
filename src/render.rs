@@ -479,9 +479,17 @@ impl Game {
         }
         let level = ch.ghost_level();
         if level > 0 {
+            // where the other one lay in the past: a step behind him, a little uphill
+            let gx = p.x - 4.0;
             let gy = p.y - BESIDE;
+            // grounded by a shadow that comes and goes with the memory
+            let sh = Sprite::Shadow(2);
+            let shc = self.sprite(sh);
+            let (sx, sy) = to_screen(gx + 2.0, gy + 0.5);
+            let alpha = (255.0 * level as f64 / sprites::GHOST_LEVELS as f64) as u8;
+            d.push(Draw::Sprite { sprite: sh, x: sx - shc.w * s / 2, y: sy - shc.h * s / 2, w: shc.w * s, h: shc.h * s, alpha });
             let fi = ((t / 1.5) as usize + 1) % 2; // breathing out of step with him
-            let (ax, ay) = to_screen(p.x - sprites::ADULT_ANCHOR.0, gy - sprites::ADULT_ANCHOR.1);
+            let (ax, ay) = to_screen(gx - sprites::ADULT_ANCHOR.0, gy - sprites::ADULT_ANCHOR.1);
             d.push(big(self, Sprite::Ghost(p.facing_right, level, fi), ax, ay));
         }
 
