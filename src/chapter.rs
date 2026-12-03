@@ -15,8 +15,11 @@
 //! * a cairn at the edge of the forest: anyone may add a stone. Nothing happens.
 //!
 //! Wherever he lies still for a while, he remembers: the light warms and the other
-//! one is lying beside him again, until he gets up. The further downhill he goes, the
-//! fainter that is. Going back up the hill finds only grass.
+//! one is there again, until he gets up. Where they are depends on where he lies:
+//! beside him in the grass, or standing in the brook where the stone is missing, under
+//! the pine looking up, kneeling at the cairn. The places remember what was done there.
+//! The further downhill he goes, the fainter it is. Going back up the hill finds only
+//! grass.
 //!
 //! Then the meadow closes into the dark wood and the picture fades.
 //! No text anywhere; everything is told by the world.
@@ -114,6 +117,19 @@ pub struct Kite {
     pub state: KiteState,
     leg: usize, // 0: to the grass past the brook, 1: into the pine, 2: away
     pub flutter: f64,
+}
+
+/// Where the other one is when he remembers them.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Echo {
+    /// lying in the grass beside him
+    Beside,
+    /// standing in the brook, where the stepping stone is missing
+    Brook,
+    /// under the lone pine, looking up at the kite
+    Pine,
+    /// kneeling at the cairn
+    Cairn,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -481,6 +497,19 @@ impl Chapter {
             return 0;
         }
         ((self.memory - 0.15) / 0.75 * crate::sprites::GHOST_LEVELS as f64).ceil().clamp(0.0, crate::sprites::GHOST_LEVELS as f64) as u8
+    }
+
+    /// Where he remembers the other one, lying at x.
+    pub fn echo(&self, x: f64) -> Echo {
+        if !self.slots[0].filled && (x - self.slots[0].x).abs() < 70.0 {
+            Echo::Brook
+        } else if self.kite.state == KiteState::Caught && (x - self.pine_xy.0).abs() < 90.0 {
+            Echo::Pine
+        } else if (x - self.cairn_xy.0).abs() < 60.0 {
+            Echo::Cairn
+        } else {
+            Echo::Beside
+        }
     }
 
     fn handle_stones(&mut self, dt: f64, act: bool, player: &mut Player, world: &World, flecks: &mut Flecks) {

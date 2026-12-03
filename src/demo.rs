@@ -14,6 +14,7 @@ enum Step {
     Wake,
     TryTheBrook,
     Splashed,
+    RestByBrook,
     FetchStone,
     CarryToBrook,
     Cross,
@@ -121,6 +122,19 @@ impl Autopilot {
             }
             Step::Splashed => {
                 if p.wade == 0.0 && self.since > 1.0 {
+                    self.go(Step::RestByBrook, t);
+                }
+                (0, false, false)
+            }
+            Step::RestByBrook => {
+                // lying by the water, he remembers who stood in the gap
+                if ch.ghost_level() >= 2 {
+                    self.snap("06b_someone_stood_here");
+                    if self.since > 9.0 {
+                        self.go(Step::FetchStone, t);
+                    }
+                }
+                if self.since > 20.0 {
                     self.go(Step::FetchStone, t);
                 }
                 (0, false, false)

@@ -621,12 +621,16 @@ pub fn build_adult() -> Vec<BoyFrames> {
 /// How much of a remembered figure shows.
 pub const GHOST_LEVELS: u8 = 4;
 
-/// The other one lying in the grass as he remembers them: in the sun, with only
-/// `level` quarters of the pixels there (ordered dither). [(facing right, level, frame)]
-pub fn build_ghosts(adult: &[BoyFrames]) -> HashMap<(bool, u8, usize), Canvas> {
+/// The poses the other one is remembered in.
+pub const GHOST_POSES: [Pose; 3] = [Pose::Lie, Pose::Stand, Pose::Crouch];
+
+/// The other one as he remembers them: in the sun, with only `level` quarters of the
+/// pixels there (ordered dither). [(facing right, level, pose, frame)]
+pub fn build_ghosts(adult: &[BoyFrames]) -> HashMap<(bool, u8, Pose, usize), Canvas> {
     let mut out = HashMap::new();
     for right in [true, false] {
-        for (i, c) in adult[lit_index(right, 0)][&Pose::Lie].iter().enumerate() {
+        for pose in GHOST_POSES {
+        for (i, c) in adult[lit_index(right, 0)][&pose].iter().enumerate() {
             for level in 1..=GHOST_LEVELS {
                 let mut g = c.clone();
                 for y in 0..g.h {
@@ -636,8 +640,9 @@ pub fn build_ghosts(adult: &[BoyFrames]) -> HashMap<(bool, u8, usize), Canvas> {
                         }
                     }
                 }
-                out.insert((right, level, i), g);
+                out.insert((right, level, pose, i), g);
             }
+        }
         }
     }
     out

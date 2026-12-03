@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use crate::canvas::Canvas;
-use crate::chapter::{self, Act, Chapter, KiteState, StoneAt, BESIDE};
+use crate::chapter::{self, Act, Chapter, Echo, KiteState, StoneAt, BESIDE};
 use crate::fx::{Flecks, Motes, Seeds, Tufts};
 use crate::lighting::{self, bayer, ihash, Lighting};
 use crate::palette::{self as P, Rgb};
@@ -28,8 +28,8 @@ pub enum Sprite {
     Boy(bool, u8, Pose, usize),
     /// the other one: facing right?, light, pose, frame
     Adult(bool, u8, Pose, usize),
-    /// the other one remembered, lying beside him: facing right?, level, frame
-    Ghost(bool, u8, usize),
+    /// the other one remembered: facing right?, level, pose, frame
+    Ghost(bool, u8, Pose, usize),
     Tuft(TuftKey),
     /// 0 stand, 1 lie, 2 the other one lying
     Shadow(usize),
@@ -86,7 +86,7 @@ pub struct Game {
     pub trees: HashMap<TreeKey, Canvas>,
     pub boy: Vec<BoyFrames>,
     pub adult: Vec<BoyFrames>,
-    pub ghosts: HashMap<(bool, u8, usize), Canvas>,
+    pub ghosts: HashMap<(bool, u8, Pose, usize), Canvas>,
     pub fg: Vec<Canvas>,
     pub shadows: [Canvas; 3],
     pub tuft_sprites: HashMap<TuftKey, Canvas>,
@@ -188,7 +188,7 @@ impl Game {
                 }
             }
         }
-        v.extend(self.ghosts.keys().map(|&(r, l, i)| Sprite::Ghost(r, l, i)));
+        v.extend(self.ghosts.keys().map(|&(r, l, pose, i)| Sprite::Ghost(r, l, pose, i)));
         v.extend(self.tuft_sprites.keys().map(|k| Sprite::Tuft(*k)));
         v.extend((0..self.shadows.len()).map(Sprite::Shadow));
         v.extend((0..self.fg.len()).map(Sprite::Fg));
@@ -352,7 +352,7 @@ impl Game {
         match s {
             Sprite::Boy(right, l, pose, i) => &self.boy[lit_index(right, l)][&pose][i],
             Sprite::Adult(right, l, pose, i) => &self.adult[lit_index(right, l)][&pose][i],
-            Sprite::Ghost(right, l, i) => &self.ghosts[&(right, l, i)],
+            Sprite::Ghost(right, l, pose, i) => &self.ghosts[&(right, l, pose, i)],
             Sprite::Tuft(k) => &self.tuft_sprites[&k],
             Sprite::Shadow(i) => &self.shadows[i],
             Sprite::Fg(i) => &self.fg[i],
@@ -479,18 +479,44 @@ impl Game {
         }
         let level = ch.ghost_level();
         if level > 0 {
-            // where the other one lay in the past: a step behind him, a little uphill
-            let gx = p.x - 4.0;
-            let gy = p.y - BESIDE;
+            // where he remembers them depends on where he lies: the places remember
+            let feet = |x: f64| self.world.path_y(x) + crate::player::FOOT_Y;
+            let (gx, gy, pose, right, wet) = match ch.echo(p.x) {
+                Echo::Beside => (p.x - 4.0, p.y - BESIDE, Pose::Lie, p.facing_right, false),
+                Echo::Brook => {
+                    // standing in the water where the stone is missing, turned toward him
+                    let sl = &ch.slots[0];
+                    (sl.x, sl.y, Pose::Stand, p.x > sl.x, true)
+                }
+                Echo::Pine => {
+                    let x = ch.pine_xy.0 - 9.0;
+                    (x, feet(x) - BESIDE, Pose::Stand, true, false)
+                }
+                Echo::Cairn => {
+                    let x = ch.cairn_xy.0 - 9.0;
+                    (x, feet(x) - BESIDE, Pose::Crouch, true, false)
+                }
+            };
             // grounded by a shadow that comes and goes with the memory
-            let sh = Sprite::Shadow(2);
-            let shc = self.sprite(sh);
-            let (sx, sy) = to_screen(gx + 2.0, gy + 0.5);
             let alpha = (255.0 * level as f64 / sprites::GHOST_LEVELS as f64) as u8;
-            d.push(Draw::Sprite { sprite: sh, x: sx - shc.w * s / 2, y: sy - shc.h * s / 2, w: shc.w * s, h: shc.h * s, alpha });
-            let fi = ((t / 1.5) as usize + 1) % 2; // breathing out of step with him
-            let (ax, ay) = to_screen(gx - sprites::ADULT_ANCHOR.0, gy - sprites::ADULT_ANCHOR.1);
-            d.push(big(self, Sprite::Ghost(p.facing_right, level, fi), ax, ay));
+            if !wet {
+                let lying = pose == Pose::Lie;
+                let sh = Sprite::Shadow(if lying { 2 } else { 0 });
+                let shc = self.sprite(sh);
+                let (sx, sy) = to_screen(gx + if lying { 2.0 } else { 0.5 }, gy + 0.5);
+                d.push(Draw::Sprite { sprite: sh, x: sx - shc.w * s / 2, y: sy - shc.h * s / 2, w: shc.w * s, h: shc.h * s, alpha });
+            }
+            let n = self.ghosts.keys().filter(|k| k.0 == right && k.1 == level && k.2 == pose).count().max(1);
+            let fi = ((t / 1.5) as usize + 1) % n; // breathing out of step with him
+            let sink = if wet { 3.0 } else { 0.0 };
+            let (ax, ay) = to_screen(gx - sprites::ADULT_ANCHOR.0, gy + sink - sprites::ADULT_ANCHOR.1);
+            d.push(big(self, Sprite::Ghost(right, level, pose, fi), ax, ay));
+            if wet {
+                // the brook closes round the remembered legs
+                let ph = ((t * 3.0) as i64).rem_euclid(3) as f64;
+                px(P::MIST)(&mut d, to_screen(gx - 3.0 - (ph == 0.0) as i32 as f64, gy + 1.0));
+                px(P::MIST)(&mut d, to_screen(gx + 3.0 + (ph == 1.0) as i32 as f64, gy + 1.0));
+            }
         }
 
         // soft contact shadow: longer when he lies down, smaller and fainter the higher he jumps
