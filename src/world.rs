@@ -5,8 +5,8 @@
 
 use std::collections::HashMap;
 
-pub const VIEW_W: i32 = 320;
-pub const VIEW_H: i32 = 180;
+pub const VIEW_W: i32 = 480;
+pub const VIEW_H: i32 = 270;
 pub const CHUNK: i64 = 128; // world pixels of x per chunk (chunks span all y)
 const CELL_W: i64 = 17; // tree jitter-grid cell (rows of trees)
 const CELL_H: i64 = 15;
@@ -365,7 +365,7 @@ impl World {
     }
 }
 
-/// Top-left world position of the 320x180 view (fractional). It eases after the
+/// Top-left world position of the view (fractional). It eases after the
 /// player, so it glides at walking speed while he moves through the world.
 pub struct Camera {
     pub x: f64,

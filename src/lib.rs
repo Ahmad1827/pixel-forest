@@ -12,5 +12,6 @@ pub mod palette;
 pub mod player;
 pub mod pyrand;
 pub mod render;
+pub mod sound;
 pub mod sprites;
 pub mod world;

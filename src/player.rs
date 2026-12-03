@@ -11,8 +11,11 @@ pub const SPEED: f64 = 34.0; // top walking speed, world px / s
 pub const ACCEL: f64 = 110.0; // px / s^2 when starting to walk
 pub const DECEL: f64 = 150.0; // px / s^2 when stopping
 pub const STRIDE_PX: f64 = 3.2; // world px travelled per walk frame (8 frames per cycle)
-pub const SETTLE_AFTER: f64 = 1.6; // seconds standing before he sits down
-pub const POSE_TIME: f64 = 0.13; // seconds per frame of the sit/stand transition
+pub const SETTLE_AFTER: f64 = 2.4; // seconds standing before he sits down
+pub const POSE_TIME: f64 = 0.13; // seconds per frame of getting up
+/// Lying down takes its time: how long he stays in each pose on the way down
+/// (standing, crouching, sitting a while, leaning back).
+const SETTLE_HOLD: [f64; 4] = [0.16, 0.22, 0.6, 0.32];
 pub const FOOT_Y: f64 = -4.0; // feet sit this far above the meadow's centre line
 pub const JUMP_V: f64 = 118.0; // take-off speed, px / s (about 18 px high)
 pub const GRAVITY: f64 = 380.0; // px / s^2
@@ -83,6 +86,8 @@ pub struct Player {
     pub wade: f64,  // how deep his feet are in water (drawn lower)
     /// a jump aimed at a stepping stone: no steering in the air, a clean stop on landing
     pub guided: bool,
+    /// how fast he walks, as a share of SPEED (slower in the opening)
+    pub pace: f64,
     want: i32,
 }
 
@@ -110,6 +115,7 @@ impl Player {
             reach: 0.0,
             wade: 0.0,
             guided: false,
+            pace: 1.0,
             want: 0,
         }
     }
@@ -149,7 +155,11 @@ impl Player {
             self.idle = 0.0;
         }
         if self.state == Settling {
-            self.advance_seq(dt, 1);
+            self.seq_t += dt;
+            while self.seq_i < LAST && self.seq_t >= SETTLE_HOLD[self.seq_i] {
+                self.seq_t -= SETTLE_HOLD[self.seq_i];
+                self.seq_i += 1;
+            }
             if self.seq_i == LAST {
                 self.state = Lying;
             }
@@ -171,7 +181,7 @@ impl Player {
         let slope = (world.path_y(self.x + 2.0) - world.path_y(self.x - 2.0)) / 4.0;
         let wantf = want as f64;
         let downhill = slope * wantf;
-        let mut target = wantf * SPEED * (1.0 + 0.6 * downhill.clamp(-0.5, 0.5));
+        let mut target = wantf * SPEED * self.pace * (1.0 + 0.6 * downhill.clamp(-0.5, 0.5));
         let mut rate = if target.abs() > self.vx.abs() { ACCEL } else { DECEL };
         if self.carrying {
             target *= CARRY_SPEED;

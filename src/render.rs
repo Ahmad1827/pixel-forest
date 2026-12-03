@@ -1,7 +1,7 @@
 //! The game state and how one frame is put together.
 //!
 //! The world (ground, trees, sun shaft) is composited on the CPU into two
-//! 322x182 game-pixel layers: `back` (ground and the trees behind the walker) and
+//! game-pixel layers the size of the view plus a 2px margin: `back` (ground and the trees behind the walker) and
 //! `front` (trees in front of him). Everything else (walker, shadow, grass tufts,
 //! flecks, motes, foreground pines) is placed at exact screen positions, so the
 //! camera can glide by fractions of a game pixel without anything snapping.
@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use crate::canvas::Canvas;
-use crate::chapter::{self, Act, Chapter, KiteState, StoneAt, BESIDE};
+use crate::chapter::{self, Act, Chapter, Hint, KiteState, StoneAt, BESIDE};
 use crate::fx::{Flecks, Motes, Seeds, Tufts};
 use crate::lighting::{self, bayer, ihash, Lighting};
 use crate::palette::{self as P, Rgb};
@@ -63,7 +63,9 @@ pub enum Layer {
 /// (w, h) with nearest-neighbour sampling.
 #[derive(Clone, Copy, Debug)]
 pub enum Draw {
-    Layer { layer: Layer, x: i32, y: i32, w: i32, h: i32 },
+    /// rows: the band of the layer's rows (first, count) that has anything in it; the
+    /// window draws only that (painting on the CPU, the whole layer is the same)
+    Layer { layer: Layer, x: i32, y: i32, w: i32, h: i32, rows: (i32, i32) },
     Sprite { sprite: Sprite, x: i32, y: i32, w: i32, h: i32, alpha: u8 },
     Rect { x: i32, y: i32, w: i32, h: i32, col: Rgb },
 }
@@ -96,6 +98,8 @@ pub struct Game {
     drift: f64,
     pub back: Canvas,
     pub front: Canvas,
+    /// the rows of `front` that trees were drawn into this frame
+    front_rows: (i32, i32),
     pub veil: Canvas,
     veil_at: f64,
     pub vignette: Canvas,
@@ -123,7 +127,7 @@ fn build_props() -> HashMap<Prop, Canvas> {
 impl Game {
     pub fn new(seed: i64) -> Self {
         let world = World::shaped(seed, chapter::shape(seed));
-        let player = Player::standing(0.0, &world);
+        let player = chapter::start_player(&world);
         let adult = sprites::build_adult();
         let mut cam = Camera::new(0.0, 0.0);
         cam.snap(player.x, player.y);
@@ -143,7 +147,7 @@ impl Game {
             player,
             cam,
             flecks: Flecks::new(),
-            motes: Motes::new(46),
+            motes: Motes::new(46 * 9 / 4), // as dense as before over the larger view
             tufts: Tufts::new(),
             trees: sprites::build_trees(),
             boy: sprites::build_boy(),
@@ -152,6 +156,7 @@ impl Game {
             tuft_sprites: sprites::build_tufts(),
             back: Canvas::new(CW, CH),
             front: Canvas::new(CW, CH),
+            front_rows: (0, 0),
             t: 0.0,
         }
     }
@@ -160,7 +165,7 @@ impl Game {
     pub fn restart(&mut self) {
         let seed = self.world.seed;
         self.world = World::shaped(seed, chapter::shape(seed));
-        self.player = Player::standing(0.0, &self.world);
+        self.player = chapter::start_player(&self.world);
         self.cam.snap(self.player.x, self.player.y);
         self.chapter = Chapter::new(&self.world, &self.player);
         self.flecks = Flecks::new();
@@ -239,6 +244,7 @@ impl Game {
         self.light.draw_ground(&mut self.back, &mut self.world, cx, cy);
         self.draw_water(cx, cy);
         self.front.fill([0, 0, 0, 0]);
+        let (mut f0, mut f1) = (CH, 0);
         let trees = self.world.trees_in(cx - 24, cy - 8, CW as i64 + 48, CH as i64 + 110);
         // in the wind the trees sway from their roots, the lone pine most of all
         let g = self.chapter.gust;
@@ -248,8 +254,12 @@ impl Game {
             // sorted back to front
             let shape = (t.x as i64 * 31 + t.y as i64 * 17).rem_euclid(sprites::SHAPES as i64) as i32;
             let img = &self.trees[&(t.v, shape, t.tone, t.rim)];
-            let layer = if t.y as f64 > self.player.y { &mut self.front } else { &mut self.back };
+            let in_front = t.y as f64 > self.player.y;
+            let layer = if in_front { &mut self.front } else { &mut self.back };
             let (x, y) = (t.x - img.w / 2 - cx as i32, t.y - img.h + 2 - cy as i32);
+            if in_front {
+                (f0, f1) = (f0.min(y), f1.max(y + img.h));
+            }
             let lone = t.x as f64 == pine.0 && t.y as f64 == pine.1;
             let a = if lone { (g - 0.15).max(0.0) * 2.8 } else { amp };
             if a > 0.0 {
@@ -259,6 +269,7 @@ impl Game {
                 layer.blit(img, x, y);
             }
         }
+        self.front_rows = (f0.clamp(0, CH), (f1.clamp(0, CH) - f0.clamp(0, CH)).max(0));
         self.light.apply(&mut self.back, &self.world, cx, cy, self.t);
         let warm = self.chapter.warmth();
         if warm > 0.01 {
@@ -377,7 +388,7 @@ impl Game {
 
         let (cx, cy) = self.cam_px();
         let shift = to_screen(cx as f64, cy as f64);
-        d.push(Draw::Layer { layer: Layer::Back, x: shift.0, y: shift.1, w: CW * s, h: CH * s });
+        d.push(Draw::Layer { layer: Layer::Back, x: shift.0, y: shift.1, w: CW * s, h: CH * s, rows: (0, CH) });
 
         let t = self.t;
         let ch = &self.chapter;
@@ -402,7 +413,9 @@ impl Game {
 
         // ---- things on the ground, behind him
         let k = &ch.kite;
-        if k.z > 2.0 && k.state != KiteState::Away && k.state != KiteState::Caught {
+        let carried = ch.act == Act::Past && !ch.kite_up;
+        let string_held = !carried || ch.launch.is_some_and(|lt| lt > chapter::HANDED);
+        if !carried && k.z > 2.0 && k.state != KiteState::Away && k.state != KiteState::Caught {
             // the kite's shadow, cast toward the lower right like the trees'
             let (sx, sy) = to_screen(k.x + k.z * 0.5 - 2.0, k.y + k.z * 0.22 - 1.0);
             let a = (150.0 * (1.0 - k.z / 140.0).max(0.35)) as u8;
@@ -543,6 +556,37 @@ impl Game {
                 .collect();
             pixel_line(&mut d, &pts, P::SHOE_R[2]);
         }
+        if let Some((hint, hx, hy)) = ch.hint(&self.world, p) {
+            if (t * 0.8).fract() < 0.78 {
+                // no words: a small picture says what can be done
+                const ARROW: [&str; 5] = ["#..", "##.", "###", "##.", "#.."];
+                const HOURGLASS: [&str; 7] = ["#####", "#...#", ".#.#.", "..#..", ".#.#.", "#.#.#", "#####"];
+                const KEY: [&str; 9] = ["#######", "#.....#", "#.###.#", "#.#...#", "#.##..#", "#.#...#", "#.###.#", "#.....#", "#######"];
+                const SPACE: [&str; 5] = ["#############", "#...........#", "#...........#", "#.#.......#.#", "#############"];
+                let stamp = |d: &mut Vec<Draw>, rows: &[&str], cx: f64, cy: f64, flip: bool| {
+                    let w = rows[0].len() as f64;
+                    let (x0, y0) = ((cx - (w / 2.0).floor()).round(), (cy - rows.len() as f64).round());
+                    for (j, row) in rows.iter().enumerate() {
+                        for (i, ch) in row.chars().enumerate() {
+                            if ch == '#' {
+                                let i = if flip { w as usize - 1 - i } else { i };
+                                px(P::FLOWER)(d, to_screen(x0 + i as f64, y0 + j as f64));
+                            }
+                        }
+                    }
+                };
+                match hint {
+                    Hint::Walk => {
+                        stamp(&mut d, &ARROW, hx + 5.0, hy, false);
+                        stamp(&mut d, &ARROW, hx - 5.0, hy, true);
+                    }
+                    Hint::Toward(dir) => stamp(&mut d, &ARROW, hx + 5.0 * dir as f64, hy, dir < 0),
+                    Hint::Wait => stamp(&mut d, &HOURGLASS, hx, hy, false),
+                    Hint::Act => stamp(&mut d, &KEY, hx, hy, false),
+                    Hint::Jump => stamp(&mut d, &SPACE, hx, hy, false),
+                }
+            }
+        }
         if p.wade > 0.0 {
             // knee-deep: the water closes over his feet, rippling round his legs
             let (fx, fy) = (p.x.round(), (p.y + 1.0).round());
@@ -573,7 +617,9 @@ impl Game {
                 d.push(big(self, Sprite::Prop(Prop::Rock), sx, sy));
             }
         }
-        d.push(Draw::Layer { layer: Layer::Front, x: shift.0, y: shift.1, w: CW * s, h: CH * s });
+        if self.front_rows.1 > 0 {
+            d.push(Draw::Layer { layer: Layer::Front, x: shift.0, y: shift.1, w: CW * s, h: CH * s, rows: self.front_rows });
+        }
         for (wx, wy, col) in self.motes.visible(&self.world, camx, camy, t, self.drift) {
             let (sx, sy) = to_screen(wx, wy);
             d.push(Draw::Rect { x: sx, y: sy, w: s, h: s, col });
@@ -590,6 +636,10 @@ impl Game {
             let tail: Vec<(f64, f64)> = (0..=10)
                 .map(|i| {
                     let i = i as f64;
+                    if carried {
+                        // hanging down by their side, swinging a little
+                        return (kx + (t * 2.0 + i * 0.5).sin() * i * 0.12, ky + 6.0 + i * 0.9);
+                    }
                     let wave = (t * 7.0 - i * 0.9).sin() * i * 0.2;
                     (kx - i * (0.5 + 0.6 * gust), ky + 6.0 + i * (0.8 - 0.4 * gust) + wave)
                 })
@@ -621,7 +671,9 @@ impl Game {
                     })
                     .collect()
             };
-            pixel_line(&mut d, &pts, P::FLOWER);
+            if string_held {
+                pixel_line(&mut d, &pts, P::FLOWER);
+            }
             let (sx, sy) = to_screen(kx - 5.0, ky - 5.0);
             d.push(big(self, Sprite::Prop(Prop::Kite(tilt, ch.act == Act::Present)), sx, sy));
         }
@@ -632,15 +684,15 @@ impl Game {
             let i = v as usize % self.fg.len();
             let img = &self.fg[i];
             let (iw, ih) = (img.w * s, img.h * s);
-            let top = 92 + (x as i64 * 7919).rem_euclid(44) as i32;
+            let top = h - 88 + (x as i64 * 7919).rem_euclid(44) as i32;
             let px = ox + ((x as f64 - fx0) * sf).round_ties_even() as i32 - iw.div_euclid(2);
             d.push(Draw::Sprite { sprite: Sprite::Fg(i), x: px, y: oy + top * s, w: iw, h: ih, alpha: 255 });
         }
         if self.vignette_at > 0.0 {
-            d.push(Draw::Layer { layer: Layer::Vignette, x: ox, y: oy, w: CW * s, h: CH * s });
+            d.push(Draw::Layer { layer: Layer::Vignette, x: ox, y: oy, w: CW * s, h: CH * s, rows: (0, CH) });
         }
         if self.chapter.veil > 0.0 {
-            d.push(Draw::Layer { layer: Layer::Veil, x: ox, y: oy, w: CW * s, h: CH * s });
+            d.push(Draw::Layer { layer: Layer::Veil, x: ox, y: oy, w: CW * s, h: CH * s, rows: (0, CH) });
         }
         Frame { clip: (ox, oy, w * s, h * s), scale: s, draws: d }
     }
@@ -676,7 +728,7 @@ impl Game {
         };
         for d in &frame.draws {
             match *d {
-                Draw::Layer { layer, x, y, w, h } => {
+                Draw::Layer { layer, x, y, w, h, .. } => {
                     let src = match layer {
                         Layer::Back => &self.back,
                         Layer::Front => &self.front,
