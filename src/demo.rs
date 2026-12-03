@@ -3,7 +3,7 @@
 //! the past, jumping the brook without the stone, standing under the pine, and so
 //! on. It names the moments worth a screenshot in `shot`.
 
-use crate::chapter::{Act, Farewell, KiteState, StoneAt, CAIRN_X, LOOK_BACK_AT, PAST_RIGHT, PINE_X, START_STONE};
+use crate::chapter::{Act, Farewell, KiteState, StoneAt, CAIRN_X, LOOK_BACK_AT, PINE_X, START_STONE};
 use crate::sprites::Pose;
 use crate::player::{Jump, State};
 use crate::render::Game;
@@ -80,15 +80,32 @@ impl Autopilot {
         }
         match self.step {
             Step::Past => {
-                // fly the kite about the hilltop, run to the edge of it, come back
-                if self.since > 2.0 {
+                // walk up the hill behind the other one, until the kite goes up
+                if self.since > 4.5 {
                     self.snap("00_the_past");
                 }
-                if p.x >= PAST_RIGHT - 1.0 {
-                    self.snap("01_as_far_as_the_hill_goes");
+                if self.since > 8.0 && self.since < 9.0 {
+                    self.snap("00a_carrying_the_kite");
+                }
+                if g.chapter.hint(&g.world, p).is_some() && self.since > 3.0 {
+                    self.snap("00b_walk_hint");
+                }
+                if self.since < 6.0 {
+                    return (0, false, false); // a real player looks first
+                }
+                if ch.waiting {
+                    self.snap("00c_they_wait_for_him");
+                }
+                if ch.launch.is_some_and(|lt| lt > 2.8) {
+                    self.snap("00d_handing_him_the_string");
+                }
+                if ch.kite_up {
+                    self.snap("01_the_kite_goes_up");
                     self.go(Step::RestTogether, t);
                 }
-                (1, false, false)
+                // dawdle a moment halfway, so they wait
+                let dawdle = p.x < 130.0 && p.x > 100.0 && self.since < 14.0;
+                (if dawdle { 0 } else { -1 }, false, false)
             }
             Step::RestTogether => {
                 if ch.companion.lying_down() && p.lying_down() {
@@ -97,7 +114,16 @@ impl Autopilot {
                 if ch.act == Act::Present {
                     self.go(Step::Wake, t);
                 }
-                let dx = if self.since < 1.6 { -1 } else { 0 };
+                // play about with the kite until the other one sits down, then go and lie by them
+                if ch.resting && ch.companion.state != State::Walking {
+                    self.snap("01b_they_sit_down");
+                    let dx = toward(ch.companion.x + 6.0);
+                    return (if self.since > 2.5 { dx } else { 0 }, false, false);
+                }
+                self.since = 0.0;
+                // walk a little, stop a little, the way someone plays with a kite
+                let ph = (t * 0.2).fract();
+                let dx = if ph < 0.3 { -1 } else if ph < 0.6 { 1 } else { 0 };
                 (dx, false, false)
             }
             Step::Wake => {

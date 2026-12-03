@@ -64,10 +64,34 @@ const STILL_FREE: f64 = 5.4; // ... and before it frees the kite
 /// In the past he stays on the hilltop.
 pub const PAST_RIGHT: f64 = 70.0;
 const PAST_LEFT: f64 = -60.0;
+/// Seconds of the opening before he can move, while the picture comes up.
+pub const INTRO: f64 = 4.0;
+/// The other one sets off up the hill after this long.
+const SET_OFF: f64 = 5.5;
+/// On the way up they both stroll.
+const STROLL: f64 = 0.62;
+/// On the hilltop: the other one lifts the kite over their head, hands him the
+/// string, and when the wind comes lets it go (seconds into that).
+const RAISE: f64 = 1.6;
+pub const HANDED: f64 = 2.4;
+const RELEASE: f64 = 4.2;
+/// The past begins lower down the meadow: they walk up to the hilltop together, the
+/// other one leading and carrying the kite.
+pub const PAST_START: f64 = 200.0;
+/// Where the other one stops on the hilltop and the kite goes up.
+const HILLTOP: f64 = 10.0;
+/// The other one waits for him if he falls this far behind.
+const LEAD: f64 = 42.0;
+/// After this much walking about with the kite (or this long after it went up), the
+/// other one stops, sits down in the grass and lies back, and waits for him.
+const PLAYED: f64 = 7.0;
+const REST_BY: f64 = 35.0;
+/// How close he has to lie to them.
+const NEAR: f64 = 26.0;
 /// Seconds lying there together before the picture goes dark.
 const TOGETHER: f64 = 3.6;
 /// If he never rests, the past ends anyway.
-const PAST_MAX: f64 = 80.0;
+const PAST_MAX: f64 = 75.0; // seconds after the kite went up
 const CUT_DARK: f64 = 2.8; // fading out of the past
 const CUT_HOLD: f64 = 1.6; // black
 /// How far behind him (up the slope, into the picture) the other one walks and lies.
@@ -90,6 +114,13 @@ const FW_GO: f64 = 8.0;
 /// Where he stops and looks back, and for how long.
 pub const LOOK_BACK_AT: f64 = 950.0;
 const LOOK_BACK: f64 = 1.8;
+
+/// The boy at the start: lower down the meadow, turned uphill toward the top.
+pub fn start_player(world: &World) -> Player {
+    let mut p = Player::standing(PAST_START, world);
+    p.facing_right = false;
+    p
+}
 
 /// Where the walker's feet are at x.
 fn feet_y(world: &World, x: f64) -> f64 {
@@ -190,6 +221,21 @@ pub struct GhostView {
     pub wet: bool,
 }
 
+/// Wordless hints: small pictures over his head.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hint {
+    /// both arrows: you can walk
+    Walk,
+    /// one arrow: this way
+    Toward(i32),
+    /// an hourglass: stand still, wait, lie down
+    Wait,
+    /// the pick up / put down key
+    Act,
+    /// the jump key
+    Jump,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Target {
     Ground,
@@ -236,6 +282,21 @@ pub struct Chapter {
     pub companion: Player,
     together: f64,
     cut_t: f64,
+    /// seconds he has walked in the past
+    walked: f64,
+    /// the other one has sat down to rest and waits for him
+    pub resting: bool,
+    /// on the hilltop the kite has gone up (before, the other one carries it)
+    pub kite_up: bool,
+    /// seconds into the kite being lifted and handed over on the hilltop
+    pub launch: Option<f64>,
+    /// seconds since it went up
+    up_t: f64,
+    /// on the way up, the other one has stopped to wait for him
+    pub waiting: bool,
+    /// seconds into the present, and whether he has moved yet
+    present_t: f64,
+    moved: bool,
     /// 0..1: how strongly he remembers right now (present only)
     pub memory: f64,
     lain: f64,
@@ -267,6 +328,8 @@ pub struct Chapter {
     pub veil: f64,
     pub ended: bool,
     t: f64,
+    /// sounds this frame (stones landing, splashes)
+    pub sounds: Vec<crate::sound::Sfx>,
 }
 
 impl Chapter {
@@ -299,9 +362,17 @@ impl Chapter {
         let pine = world.shape.as_ref().unwrap().extra_trees[0];
         Chapter {
             act: Act::Past,
-            companion: Player::standing(player.x - 4.0, world),
+            companion: Player::standing(player.x - 16.0, world),
             together: 0.0,
             cut_t: 0.0,
+            walked: 0.0,
+            resting: false,
+            kite_up: false,
+            launch: None,
+            up_t: 0.0,
+            waiting: false,
+            present_t: 0.0,
+            moved: false,
             memory: 0.0,
             lain: 0.0,
             glow: 0.0,
@@ -333,6 +404,7 @@ impl Chapter {
             veil: 1.0,
             ended: false,
             t: 0.0,
+            sounds: Vec::new(),
         }
     }
 
@@ -388,7 +460,9 @@ impl Chapter {
         if self.ended || self.veil > 0.0 && player.x > END_X {
             return (1, false); // walking on into the dark
         }
-        if self.act == Act::Cut || self.look_back.is_some_and(|t| t < LOOK_BACK) {
+        let launching = self.launch.is_some() && !self.kite_up;
+        let opening = self.act == Act::Past && (self.t < INTRO || launching);
+        if self.act == Act::Cut || opening || self.look_back.is_some_and(|t| t < LOOK_BACK) {
             return (0, false);
         }
         match self.returning {
@@ -401,6 +475,7 @@ impl Chapter {
     pub fn update(&mut self, dt: f64, act: bool, prev_x: f64, player: &mut Player, world: &World, flecks: &mut Flecks) {
         self.t += dt;
         let t = self.t;
+        self.sounds.clear();
 
         match self.act {
             Act::Past => self.update_past(dt, player, world, flecks),
@@ -415,6 +490,10 @@ impl Chapter {
             }
             Act::Present => {
                 self.update_memory(dt, player, world);
+                self.present_t += dt;
+                if player.state != State::Lying {
+                    self.moved = true;
+                }
                 // the first time at the edge of the wood he stops and looks back up the hill
                 match self.look_back {
                     None if player.x > LOOK_BACK_AT && player.jump.is_none() && !player.carrying && player.kneel == 0.0 => {
@@ -430,7 +509,11 @@ impl Chapter {
         }
 
         // ---- ground: the hilltop behind him, the brook in front
-        let (left, right) = if self.act == Act::Past { (PAST_LEFT, PAST_RIGHT) } else { (LEFT_WALL, f64::INFINITY) };
+        let (left, right) = match self.act {
+            Act::Past if self.kite_up => (PAST_LEFT, PAST_RIGHT),
+            Act::Past => (PAST_LEFT, PAST_START + 30.0),
+            _ => (LEFT_WALL, f64::INFINITY),
+        };
         if player.x < left || player.x > right {
             player.x = player.x.clamp(left, right);
             player.vx = 0.0;
@@ -453,6 +536,7 @@ impl Chapter {
                     // fell short: a splash, and he wades back to where he jumped from
                     let wy = feet_y(world, player.x);
                     flecks.burst_cols(player.x, wy, water_cols(world, player.x, wy), 14, 1.0);
+                    self.sounds.push(crate::sound::Sfx::Splash);
                     self.returning = Some(self.last_dry);
                     player.wade = 3.0;
                     player.jump = None;
@@ -509,7 +593,7 @@ impl Chapter {
 
         // ---- the opening and the ending
         if self.act == Act::Past {
-            self.veil = (self.veil - dt / 2.5).max(0.0);
+            self.veil = (self.veil - dt / 4.5).max(0.0);
         } else if player.x > END_X {
             self.veil = (self.veil + dt / 3.5).min(1.0);
             if self.veil >= 1.0 {
@@ -521,23 +605,88 @@ impl Chapter {
     }
 
     /// The past: the other one stays near him, and lies down when he does.
-    fn update_past(&mut self, dt: f64, player: &Player, world: &World, flecks: &mut Flecks) {
+    fn update_past(&mut self, dt: f64, player: &mut Player, world: &World, flecks: &mut Flecks) {
+        if self.t < INTRO || self.launch.is_some() && !self.kite_up {
+            player.idle = 0.0; // watching
+        }
+        if player.state == State::Walking {
+            self.walked += dt;
+        }
+        if self.kite_up {
+            self.up_t += dt;
+        }
+        if self.kite_up && !self.resting && (self.walked > PLAYED || self.up_t > REST_BY) && player.state != State::Walking {
+            self.resting = true; // the other one sits down in the grass
+        }
+        player.pace = if self.kite_up { 1.0 } else { STROLL };
         let c = &mut self.companion;
-        // a step behind him, a little uphill; they only move once he is a few steps off
-        let to = player.x - 4.0;
-        let off = to - c.x;
+        c.pace = if self.kite_up { 1.0 } else { STROLL * 0.9 };
         let walking = c.state == State::Walking;
-        let dx = if off.abs() > if walking { 2.0 } else { 9.0 } { off.signum() as i32 } else { 0 };
+        let dx = if !self.kite_up {
+            // leading the way up the hill, waiting whenever he falls behind
+            self.waiting = player.x - c.x > if self.waiting { LEAD - 14.0 } else { LEAD };
+            if self.waiting || c.x <= HILLTOP || self.t < SET_OFF {
+                0
+            } else {
+                -1
+            }
+        } else if self.resting {
+            0
+        } else {
+            // a step behind him, a little uphill; they only move once he is a few steps off
+            let off = player.x - 4.0 - c.x;
+            if off.abs() > if walking { 2.0 } else { 9.0 } {
+                off.signum() as i32
+            } else {
+                0
+            }
+        };
+        let settling = matches!(player.state, State::Settling | State::Lying);
+        if !self.resting && !settling || !self.kite_up {
+            c.idle = 0.0; // standing with him while he plays
+        }
         c.update(dt, dx, world, false);
         if dx == 0 && c.state != State::Walking {
-            c.facing_right = player.facing_right; // looking the same way he is
+            // waiting or resting, they look at him; otherwise the way he looks
+            let at_top = !self.kite_up && c.x <= HILLTOP + 1.0;
+            c.facing_right = if self.resting || self.waiting || at_top { player.x >= c.x } else { player.facing_right };
+        }
+        let (cx, cy) = (c.x, c.y);
+        if !self.kite_up {
+            let k = &mut self.kite;
+            match self.launch {
+                None => {
+                    // the kite under their arm until the top of the hill, at their side
+                    let side = if c.facing_right { -5.0 } else { 5.0 };
+                    (k.x, k.y, k.z) = (cx + side, cy - BESIDE + 0.5, 8.0);
+                    // on top, once he has come up beside them
+                    if cx <= HILLTOP + 1.0 && c.state != State::Walking && (player.x - cx).abs() < 22.0 {
+                        self.launch = Some(0.0);
+                    }
+                }
+                Some(lt) => {
+                    let lt = lt + dt;
+                    self.launch = Some(lt);
+                    // lifted over their head, held there into the wind
+                    let u = smoothstep(0.0, RAISE, lt);
+                    let side = if c.facing_right { -5.0 } else { 5.0 };
+                    (k.x, k.y, k.z) = (cx + side * (1.0 - u), cy - BESIDE + 0.5, 8.0 + 20.0 * u + (lt * 3.0).sin() * u);
+                    if lt > HANDED && self.gust_peak < 0.5 {
+                        (self.gust_peak, self.gust_hold) = (0.55, 3.0); // the wind comes
+                    }
+                    if lt > RELEASE {
+                        self.kite_up = true; // and they let it go
+                        self.walked = 0.0;
+                    }
+                }
+            }
         }
         for &(x, y, d) in &c.steps {
             flecks.kick(x, y - BESIDE, d, world.sun(x, y) > 0.35);
         }
-        let both = player.state == State::Lying && c.state == State::Lying;
+        let both = player.state == State::Lying && c.state == State::Lying && (player.x - c.x).abs() < NEAR;
         self.together = if both { self.together + dt } else { 0.0 };
-        if self.together > TOGETHER || self.t > PAST_MAX {
+        if self.together > TOGETHER || self.up_t > PAST_MAX {
             self.act = Act::Cut;
             self.cut_t = 0.0;
         }
@@ -665,6 +814,70 @@ impl Chapter {
         Some(GhostView { x: a.x, y: a.y, pose, right, wet: a.echo == Echo::Brook })
     }
 
+    /// A small wordless hint for what can be done right now, and where to show it.
+    pub fn hint(&self, world: &World, player: &Player) -> Option<(Hint, f64, f64)> {
+        let over = (player.x, player.y - 24.0); // above his head
+        let up = matches!(player.state, State::Standing | State::Walking) && player.jump.is_none() && player.kneel == 0.0;
+        let c = &self.companion;
+        match self.act {
+            Act::Cut => None,
+            Act::Past => {
+                if !self.kite_up {
+                    if self.walked < 0.6 && self.t > INTRO {
+                        return Some((Hint::Walk, over.0, over.1 - 8.0));
+                    }
+                    let at_top = c.x <= HILLTOP + 1.0 && self.launch.is_none();
+                    if (self.waiting || at_top && player.x - c.x > 22.0) && self.t > INTRO {
+                        return Some((Hint::Toward(-1), over.0, over.1 - 8.0));
+                    }
+                    return None;
+                }
+                if self.walked < 0.6 && self.up_t > 3.0 && !self.resting {
+                    return Some((Hint::Walk, over.0, over.1 - 8.0));
+                }
+                if self.resting && c.lying_down() {
+                    let far = (player.x - c.x).abs() >= NEAR - 6.0;
+                    if far && up {
+                        return Some((Hint::Toward(if c.x > player.x { 1 } else { -1 }), over.0, over.1 - 8.0));
+                    }
+                    if !far && up {
+                        return Some((Hint::Wait, over.0, over.1 - 8.0)); // stand still and he lies down too
+                    }
+                }
+                None
+            }
+            Act::Present => {
+                if !self.moved {
+                    return if self.present_t > 5.0 { Some((Hint::Walk, over.0, over.1)) } else { None };
+                }
+                let dir = if player.facing_right { 1.0 } else { -1.0 };
+                if player.carrying && up {
+                    let at_water = !self.dry(world, player.x + dir * 6.0) && self.slots[0].x > player.x - 30.0;
+                    let at_cairn = (player.x - self.cairn_xy.0).abs() < 18.0;
+                    return if at_water || at_cairn { Some((Hint::Act, over.0, over.1)) } else { None };
+                }
+                if !self.slots[0].filled && up {
+                    let near = self.stones.iter().find(|s| s.at == StoneAt::Ground && (s.x - player.x).abs() < 36.0 && s.x < STREAM_X);
+                    if let Some(s) = near {
+                        return Some((Hint::Act, s.x, s.y - 9.0)); // over the stone
+                    }
+                }
+                let edge = up && self.dry(world, player.x) && !self.dry(world, player.x + 5.0);
+                if self.slots[0].filled && edge && player.x < self.slots[2].x {
+                    return Some((Hint::Jump, over.0, over.1));
+                }
+                if self.kite.state == KiteState::Caught && (player.x - self.pine_xy.0).abs() < 70.0 && up && player.idle > 0.8 {
+                    return Some((Hint::Wait, over.0, over.1)); // stay still: lie down
+                }
+                let at_edge = self.look_back.is_some_and(|t| t >= LOOK_BACK) && self.farewell == Farewell::Not;
+                if at_edge && up && player.x < END_X - 40.0 && player.idle > 0.5 {
+                    return Some((Hint::Wait, over.0, over.1));
+                }
+                None
+            }
+        }
+    }
+
     /// How warm the picture is: all of it in the past, as much as he remembers afterwards.
     pub fn warmth(&self) -> f64 {
         match self.act {
@@ -766,17 +979,24 @@ impl Chapter {
                 if u >= 1.0 {
                     s.z = 0.0;
                     match to {
-                        Target::Ground => s.at = StoneAt::Ground,
+                        Target::Ground => {
+                            s.at = StoneAt::Ground;
+                            self.sounds.push(crate::sound::Sfx::Stone);
+                        }
                         Target::Slot(k) => {
+                            self.sounds.push(crate::sound::Sfx::Splash);
+                            self.sounds.push(crate::sound::Sfx::Stone);
                             self.slots[k].filled = true;
                             s.at = StoneAt::Gone;
                             flecks.burst_cols(tx, ty, water_cols(world, tx, ty), 16, 0.9);
                         }
                         Target::Water => {
+                            self.sounds.push(crate::sound::Sfx::Splash);
                             s.at = StoneAt::Gone;
                             flecks.burst_cols(tx, ty, water_cols(world, tx, ty), 18, 1.0);
                         }
                         Target::Cairn => {
+                            self.sounds.push(crate::sound::Sfx::Stone);
                             self.cairn += 1;
                             s.at = StoneAt::Gone;
                         }
@@ -795,7 +1015,9 @@ impl Chapter {
                 // flying on its string, a little ahead and above
                 let (tx, ty) = (player.x + 30.0 + (t * 0.7).sin() * 4.0, player.y - 22.0);
                 let tz = 52.0 + (t * 1.3).sin() * 3.0;
-                let e = 1.0 - (-2.0 * dt).exp();
+                // just let go, it climbs slowly
+                let rate = if self.act == Act::Past { 0.35 + 1.65 * smoothstep(0.0, 6.0, self.up_t) } else { 2.0 };
+                let e = 1.0 - (-rate * dt).exp();
                 k.x += (tx - k.x) * e;
                 k.y += (ty - k.y) * e;
                 k.z += (tz - k.z) * e;

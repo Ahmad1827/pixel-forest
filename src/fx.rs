@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use crate::palette::{self as P, Rgb};
 use crate::player::Player;
 use crate::pyrand::PyRandom;
-use crate::world::{rand01, World};
+use crate::world::{rand01, World, VIEW_H, VIEW_W};
 
 pub struct Fleck {
     pub x: f64,
@@ -100,14 +100,18 @@ pub struct Motes {
     items: Vec<[f64; 4]>,
 }
 
+/// The area dust motes wrap round in: the view and a margin.
+const MOTE_W: f64 = VIEW_W as f64 + 20.0;
+const MOTE_H: f64 = VIEW_H as f64 + 10.0;
+
 impl Motes {
     #[allow(clippy::approx_constant)] // 6.28, not TAU: keeps the original motes' phases
     pub fn new(n: usize) -> Self {
         let mut rng = PyRandom::new(11);
         let items = (0..n)
             .map(|_| {
-                let a = rng.random() * 340.0;
-                let b = rng.random() * 190.0;
+                let a = rng.random() * MOTE_W;
+                let b = rng.random() * MOTE_H;
                 let c = rng.random() * 6.28;
                 let d = 0.5 + rng.random();
                 [a, b, c, d]
@@ -126,8 +130,8 @@ impl Motes {
             if drift != 0.0 {
                 u += drift * m[3];
             }
-            let u = u.rem_euclid(340.0) - 10.0;
-            let v = (m[1] - t * 1.6 * m[3]).rem_euclid(190.0) - 5.0;
+            let u = u.rem_euclid(MOTE_W) - 10.0;
+            let v = (m[1] - t * 1.6 * m[3]).rem_euclid(MOTE_H) - 5.0;
             let (wx, wy) = (cam_x + u + (t * 0.7 + m[2]).sin() * 3.0, cam_y + v);
             let sun = world.sun(wx, wy + 40.0);
             let tw = 0.5 + 0.5 * (t * 2.1 * m[3] + m[2]).sin();
@@ -254,7 +258,7 @@ impl Seeds {
         while self.acc >= 1.0 {
             self.acc -= 1.0;
             let r = &mut self.rng;
-            let y = cam_y - 10.0 + r.random() * 170.0;
+            let y = cam_y - 10.0 + r.random() * (VIEW_H as f64 - 10.0);
             let vx = 45.0 + r.random() * 50.0;
             let ph = r.random() * std::f64::consts::TAU;
             let col = [P::FLOWER, P::Y2, P::Y1, P::M2][(r.random() * 4.0) as usize];
@@ -265,7 +269,7 @@ impl Seeds {
             s.0 += s.2 * k * dt;
             s.1 += ((t * 2.3 + s.3).sin() * 9.0 + 5.0) * dt;
         }
-        self.items.retain(|s| s.0 < cam_x + 340.0 && s.1 < cam_y + 200.0);
+        self.items.retain(|s| s.0 < cam_x + VIEW_W as f64 + 20.0 && s.1 < cam_y + VIEW_H as f64 + 20.0);
     }
 }
 

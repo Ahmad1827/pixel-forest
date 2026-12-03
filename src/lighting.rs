@@ -15,8 +15,8 @@ use crate::canvas::Canvas;
 use crate::palette::{self as P, Rgb};
 use crate::world::{World, SUN_U};
 
-pub const W: i32 = 322; // render canvas: the 320x180 view plus a 2px margin for sub-pixel scrolling
-pub const H: i32 = 182;
+pub const W: i32 = crate::world::VIEW_W + 2; // render canvas: the view plus a 2px margin for sub-pixel scrolling
+pub const H: i32 = crate::world::VIEW_H + 2;
 const CELL: i64 = 8; // world-aligned grid for clearing sampling
 pub const GT: i64 = 64; // ground tile size (baked once per tile)
 
@@ -220,6 +220,15 @@ impl Lighting {
                 }
                 target.blit(&self.tiles[&(bx, by)], (bx * GT - cam_x) as i32, (by * GT - cam_y) as i32);
             }
+        }
+        // bake one tile of the ring just outside the view ahead of time, so walking on
+        // never has to bake a whole row of them in one frame
+        let (x0, x1) = (cam_x.div_euclid(GT) - 1, (cam_x + W as i64 - 1).div_euclid(GT) + 1);
+        let (y0, y1) = (cam_y.div_euclid(GT) - 1, (cam_y + H as i64 - 1).div_euclid(GT) + 1);
+        let next = (y0..=y1).flat_map(|by| (x0..=x1).map(move |bx| (bx, by))).find(|k| !self.tiles.contains_key(k));
+        if let Some((bx, by)) = next {
+            let t = self.ground_tile(world, bx, by);
+            self.tiles.insert((bx, by), t);
         }
     }
 

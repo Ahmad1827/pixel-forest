@@ -5,7 +5,7 @@ edition = "2021"
 default-run = "pixel-forest"
 
 [dependencies]
-macroquad = { version = "0.4", default-features = false }
+macroquad = { version = "0.4", default-features = false, features = ["audio"] }
 
 [profile.dev]
 opt-level = 1            # sprite baking and lighting are per-pixel work: keep debug builds playable
