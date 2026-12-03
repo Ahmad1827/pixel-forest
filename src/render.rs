@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use crate::canvas::Canvas;
-use crate::chapter::{self, Act, Chapter, Echo, KiteState, StoneAt, BESIDE};
+use crate::chapter::{self, Act, Chapter, KiteState, StoneAt, BESIDE};
 use crate::fx::{Flecks, Motes, Seeds, Tufts};
 use crate::lighting::{self, bayer, ihash, Lighting};
 use crate::palette::{self as P, Rgb};
@@ -478,29 +478,13 @@ impl Game {
             d.push(big(self, Sprite::Adult(c.facing_right, self.light_at(c.x, cy), pose, fi), ax, ay));
         }
         let level = ch.ghost_level();
-        if level > 0 {
+        if let Some(g) = ch.ghost_view(p) {
             // where he remembers them depends on where he lies: the places remember
-            let feet = |x: f64| self.world.path_y(x) + crate::player::FOOT_Y;
-            let (gx, gy, pose, right, wet) = match ch.echo(p.x) {
-                Echo::Beside => (p.x - 4.0, p.y - BESIDE, Pose::Lie, p.facing_right, false),
-                Echo::Brook => {
-                    // standing in the water where the stone is missing, turned toward him
-                    let sl = &ch.slots[0];
-                    (sl.x, sl.y, Pose::Stand, p.x > sl.x, true)
-                }
-                Echo::Pine => {
-                    let x = ch.pine_xy.0 - 9.0;
-                    (x, feet(x) - BESIDE, Pose::Stand, true, false)
-                }
-                Echo::Cairn => {
-                    let x = ch.cairn_xy.0 - 9.0;
-                    (x, feet(x) - BESIDE, Pose::Crouch, true, false)
-                }
-            };
+            let (gx, gy, pose, right, wet) = (g.x, g.y, g.pose, g.right, g.wet);
             // grounded by a shadow that comes and goes with the memory
             let alpha = (255.0 * level as f64 / sprites::GHOST_LEVELS as f64) as u8;
             if !wet {
-                let lying = pose == Pose::Lie;
+                let lying = matches!(pose, Pose::Lie | Pose::Recline | Pose::Sit);
                 let sh = Sprite::Shadow(if lying { 2 } else { 0 });
                 let shc = self.sprite(sh);
                 let (sx, sy) = to_screen(gx + if lying { 2.0 } else { 0.5 }, gy + 0.5);

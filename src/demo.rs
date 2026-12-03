@@ -3,7 +3,8 @@
 //! the past, jumping the brook without the stone, standing under the pine, and so
 //! on. It names the moments worth a screenshot in `shot`.
 
-use crate::chapter::{Act, KiteState, StoneAt, CAIRN_X, PAST_RIGHT, PINE_X, START_STONE};
+use crate::chapter::{Act, Farewell, KiteState, StoneAt, CAIRN_X, LOOK_BACK_AT, PAST_RIGHT, PINE_X, START_STONE};
+use crate::sprites::Pose;
 use crate::player::{Jump, State};
 use crate::render::Game;
 
@@ -22,6 +23,8 @@ enum Step {
     WaitUnderPine,
     TakeAStone,
     ToCairn,
+    ToTheEdge,
+    Goodbye,
     IntoTheWood,
 }
 
@@ -197,6 +200,9 @@ impl Autopilot {
                 (0, false, false)
             }
             Step::TakeAStone => {
+                if ch.leaving > 1.2 && ch.ghost_view(p).is_some() {
+                    self.snap("13b_watching_him_go");
+                }
                 if p.carrying {
                     self.go(Step::ToCairn, t);
                     return (0, false, false);
@@ -211,16 +217,38 @@ impl Autopilot {
                         self.snap("14_the_cairn");
                     }
                     if self.since > 1.6 {
-                        self.go(Step::IntoTheWood, t);
+                        self.go(Step::ToTheEdge, t);
                     }
                     return (0, false, false);
                 }
                 let dx = toward(CAIRN_X - 8.0);
                 (dx, false, dx == 0 && grounded)
             }
+            Step::ToTheEdge => {
+                if p.x > LOOK_BACK_AT && !p.facing_right {
+                    self.snap("15_looking_back");
+                    self.go(Step::Goodbye, t);
+                }
+                (1, false, false)
+            }
+            Step::Goodbye => {
+                // lie down one last time, and stay until they have gone
+                if ch.ghost_view(p).is_some_and(|g| g.pose == Pose::Sit) {
+                    self.snap("16_they_sit_up");
+                }
+                if ch.farewell == Farewell::Done {
+                    self.snap("17_gone");
+                    if self.since > 1.0 {
+                        self.go(Step::IntoTheWood, t);
+                    }
+                } else {
+                    self.since = 0.0;
+                }
+                (0, false, false)
+            }
             Step::IntoTheWood => {
                 if ch.veil > 0.3 {
-                    self.snap("15_into_the_wood");
+                    self.snap("18_into_the_wood");
                 }
                 (1, false, false)
             }
