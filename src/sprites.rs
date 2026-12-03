@@ -622,7 +622,7 @@ pub fn build_adult() -> Vec<BoyFrames> {
 pub const GHOST_LEVELS: u8 = 4;
 
 /// The poses the other one is remembered in.
-pub const GHOST_POSES: [Pose; 3] = [Pose::Lie, Pose::Stand, Pose::Crouch];
+pub const GHOST_POSES: [Pose; 5] = [Pose::Lie, Pose::Stand, Pose::Crouch, Pose::Sit, Pose::Recline];
 
 /// The other one as he remembers them: in the sun, with only `level` quarters of the
 /// pixels there (ordered dither). [(facing right, level, pose, frame)]

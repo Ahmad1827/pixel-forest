@@ -21,6 +21,14 @@
 //! The further downhill he goes, the fainter it is. Going back up the hill finds only
 //! grass.
 //!
+//! When he gets up, they do not go at once. They stay where they were, turn, and
+//! watch him walk away; only then do they fade.
+//!
+//! At the edge of the wood he stops once and looks back up the hill. If he lies down
+//! there, it all comes back one last time, clearer than anywhere since the hilltop:
+//! the other one sits up, looks at him a while, lies back down and is gone, while he
+//! is still lying there. After that, lying still brings nothing back.
+//!
 //! Then the meadow closes into the dark wood and the picture fades.
 //! No text anywhere; everything is told by the world.
 
@@ -65,6 +73,23 @@ const CUT_HOLD: f64 = 1.6; // black
 /// How far behind him (up the slope, into the picture) the other one walks and lies.
 pub const BESIDE: f64 = 5.0;
 const REMEMBER_AFTER: f64 = 2.2; // seconds lying still before the memory comes
+/// Getting up, he is watched this long before they start to fade, and the fade is slow.
+pub const WATCH: f64 = 2.6;
+const WATCH_FADE: f64 = 0.3;
+/// Lying down anywhere past here is the last time.
+pub const FAREWELL_FROM: f64 = 925.0;
+/// The last time it comes back this clearly.
+const FAREWELL_CAP: f64 = 0.82;
+/// The goodbye, in seconds after it has fully come back: sitting up, sitting, lying
+/// back, and then going.
+const FW_RISE: f64 = 2.0;
+const FW_SIT: f64 = 2.6;
+const FW_DOWN: f64 = 6.2;
+const FW_BACK: f64 = 6.8;
+const FW_GO: f64 = 8.0;
+/// Where he stops and looks back, and for how long.
+pub const LOOK_BACK_AT: f64 = 950.0;
+const LOOK_BACK: f64 = 1.8;
 
 /// Where the walker's feet are at x.
 fn feet_y(world: &World, x: f64) -> f64 {
@@ -132,6 +157,39 @@ pub enum Echo {
     Cairn,
 }
 
+/// The last time he remembers, at the edge of the wood.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Farewell {
+    /// still to come
+    Not,
+    /// happening: seconds since it fully came back (0 until then)
+    Now(f64),
+    /// over: nothing comes back any more
+    Done,
+}
+
+/// Where a memory of the other one is, once it has come: it stays put when he gets up.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Anchor {
+    pub x: f64,
+    pub y: f64,
+    pub echo: Echo,
+    /// where he lay when it came
+    pub at: f64,
+    /// which way he was facing when it came
+    pub right: bool,
+}
+
+/// How to draw the remembered figure this frame.
+pub struct GhostView {
+    pub x: f64,
+    pub y: f64,
+    pub pose: crate::sprites::Pose,
+    pub right: bool,
+    /// standing in the brook
+    pub wet: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Target {
     Ground,
@@ -181,6 +239,14 @@ pub struct Chapter {
     /// 0..1: how strongly he remembers right now (present only)
     pub memory: f64,
     lain: f64,
+    /// how warm the light is (drops as soon as he gets up; the figure lingers)
+    glow: f64,
+    pub anchor: Option<Anchor>,
+    /// seconds since he got up from a memory
+    pub leaving: f64,
+    pub farewell: Farewell,
+    /// looking back up the hill at the edge: None before, then seconds since
+    look_back: Option<f64>,
     pub kite: Kite,
     pub stones: Vec<Stone>,
     pub slots: Vec<Slot>,
@@ -238,6 +304,11 @@ impl Chapter {
             cut_t: 0.0,
             memory: 0.0,
             lain: 0.0,
+            glow: 0.0,
+            anchor: None,
+            leaving: 0.0,
+            farewell: Farewell::Not,
+            look_back: None,
             kite: Kite {
                 x: player.x + 30.0,
                 y: player.y - 22.0,
@@ -317,7 +388,7 @@ impl Chapter {
         if self.ended || self.veil > 0.0 && player.x > END_X {
             return (1, false); // walking on into the dark
         }
-        if self.act == Act::Cut {
+        if self.act == Act::Cut || self.look_back.is_some_and(|t| t < LOOK_BACK) {
             return (0, false);
         }
         match self.returning {
@@ -342,7 +413,20 @@ impl Chapter {
                 }
                 return;
             }
-            Act::Present => self.update_memory(dt, player),
+            Act::Present => {
+                self.update_memory(dt, player, world);
+                // the first time at the edge of the wood he stops and looks back up the hill
+                match self.look_back {
+                    None if player.x > LOOK_BACK_AT && player.jump.is_none() && !player.carrying && player.kneel == 0.0 => {
+                        self.look_back = Some(0.0)
+                    }
+                    Some(t) if t < LOOK_BACK => {
+                        self.look_back = Some(t + dt);
+                        player.facing_right = false;
+                    }
+                    _ => {}
+                }
+            }
         }
 
         // ---- ground: the hilltop behind him, the brook in front
@@ -476,18 +560,116 @@ impl Chapter {
     }
 
     /// Lying still, he remembers. Less of it comes back the further down he is.
-    fn update_memory(&mut self, dt: f64, player: &Player) {
-        self.lain = if player.state == State::Lying { self.lain + dt } else { 0.0 };
-        let target = if self.lain > REMEMBER_AFTER { memory_cap(player.x) } else { 0.0 };
-        let rate = if target > self.memory { 0.3 } else { 1.6 };
+    fn update_memory(&mut self, dt: f64, player: &Player, world: &World) {
+        let lying = player.state == State::Lying;
+        self.lain = if lying { self.lain + dt } else { 0.0 };
+        let remembering = self.lain > REMEMBER_AFTER;
+        if self.farewell == Farewell::Not && remembering && player.x > FAREWELL_FROM && self.memory == 0.0 {
+            self.farewell = Farewell::Now(0.0);
+        }
+        let cap = match self.farewell {
+            Farewell::Not => memory_cap(player.x),
+            Farewell::Now(_) => FAREWELL_CAP,
+            Farewell::Done => 0.0,
+        };
+        let mut target = if remembering { cap } else { 0.0 };
+        // somewhere else: what still lingers from the last place goes first
+        let far = self.anchor.is_some_and(|a| (a.at - player.x).abs() > 12.0);
+        if far {
+            target = 0.0;
+        }
+        if let Farewell::Now(ft) = self.farewell {
+            let ft = if ft > 0.0 || self.memory > cap - 0.02 { ft + dt } else { 0.0 };
+            self.farewell = Farewell::Now(ft);
+            if ft > FW_GO {
+                target = 0.0; // and they are gone, while he is still lying there
+            }
+        }
+        if lying {
+            self.leaving = 0.0;
+        } else if self.anchor.is_some() {
+            self.leaving += dt;
+        }
+        let down = if lying && !far {
+            0.25 // the goodbye fading
+        } else if lying {
+            1.6
+        } else if self.leaving < WATCH {
+            0.0 // watching him go
+        } else {
+            WATCH_FADE
+        };
+        let rate = if target > self.memory { 0.3 } else { down };
         self.memory += (target - self.memory).clamp(-rate * dt, rate * dt);
+        if self.memory > 0.0 && self.anchor.is_none() {
+            let echo = if self.farewell == Farewell::Not { self.echo(player.x) } else { Echo::Beside };
+            let (x, y) = match echo {
+                Echo::Beside => (player.x - 4.0, player.y - BESIDE),
+                Echo::Brook => (self.slots[0].x, self.slots[0].y),
+                Echo::Pine => {
+                    let x = self.pine_xy.0 - 9.0;
+                    (x, feet_y(world, x) - BESIDE)
+                }
+                Echo::Cairn => {
+                    let x = self.cairn_xy.0 - 9.0;
+                    (x, feet_y(world, x) - BESIDE)
+                }
+            };
+            self.anchor = Some(Anchor { x, y, echo, at: player.x, right: player.facing_right });
+        }
+        if self.memory <= 0.0 {
+            self.anchor = None;
+            self.leaving = 0.0;
+            if let Farewell::Now(ft) = self.farewell {
+                // once it has fully come back, that was the last time; got up before, it waits
+                self.farewell = if ft > 0.0 { Farewell::Done } else { Farewell::Not };
+            }
+        }
+        // the light: as warm as the memory while he lies there, cooling as soon as he is up
+        let gt = if lying { self.memory } else { 0.0 };
+        self.glow = if gt > self.glow { gt } else { (self.glow - 0.8 * dt).max(gt) };
+    }
+
+    /// The remembered figure as it should be drawn now, if it is there.
+    pub fn ghost_view(&self, player: &Player) -> Option<GhostView> {
+        use crate::sprites::Pose;
+        let a = self.anchor?;
+        if self.ghost_level() == 0 {
+            return None;
+        }
+        let toward = player.x >= a.x;
+        let mut pose = match a.echo {
+            Echo::Beside => Pose::Lie,
+            Echo::Brook | Echo::Pine => Pose::Stand,
+            Echo::Cairn => Pose::Crouch,
+        };
+        let mut right = match a.echo {
+            Echo::Beside => a.right,
+            Echo::Brook => toward,
+            _ => true,
+        };
+        if let Farewell::Now(ft) = self.farewell {
+            // they sit up, look at him a while, and lie back down
+            if ft > FW_RISE && ft < FW_BACK {
+                pose = if ft < FW_SIT || ft > FW_DOWN { Pose::Recline } else { Pose::Sit };
+                right = toward;
+            }
+        }
+        if self.leaving > 0.0 {
+            // he is up and going: they turn to watch him
+            right = toward;
+            if a.echo == Echo::Beside {
+                pose = if self.leaving < 0.5 { Pose::Recline } else { Pose::Sit };
+            }
+        }
+        Some(GhostView { x: a.x, y: a.y, pose, right, wet: a.echo == Echo::Brook })
     }
 
     /// How warm the picture is: all of it in the past, as much as he remembers afterwards.
     pub fn warmth(&self) -> f64 {
         match self.act {
             Act::Past | Act::Cut => 1.0,
-            Act::Present => self.memory * 0.85,
+            Act::Present => self.glow * 0.85,
         }
     }
 
