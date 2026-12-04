@@ -58,9 +58,16 @@ pub const START_STONE: f64 = 252.0;
 pub const BRIDGE_STONE: f64 = 664.0;
 pub const KITE_REST: f64 = 405.0; // it comes down in the grass across the brook
 pub const PINE_X: f64 = 560.0;
-const CLOSE_AT: f64 = 1110.0;
 pub const END_X: f64 = 1000.0;
-const KITE_AWAY: f64 = 1500.0;
+/// Past the last brook he walks on (about fifteen seconds) while the meadow closes
+/// into the wood around him. It is all one world: the wood (Chapter 2) simply goes on
+/// from there.
+pub const WALK_ON: f64 = 480.0;
+/// The meadow narrows over this stretch, ending here, where the wood has begun.
+const CLOSE_OVER: f64 = 500.0;
+const CLOSE_AT: f64 = END_X + WALK_ON + 60.0;
+/// the kite flies on ahead of him, into the wood
+const KITE_AWAY: f64 = crate::wood::AT + 60.0;
 
 const PINE_UP: f64 = 14.0; // the pine stands this far above the path line
 const PINE_KITE_Z: f64 = 74.0; // and holds the kite this high
@@ -133,11 +140,19 @@ pub fn shape(seed: i64) -> Shape {
     Shape {
         open_from: -40.0,
         close_at: CLOSE_AT,
+        close_over: CLOSE_OVER,
         streams: vec![stream(STREAM_X, STREAM_HALF), stream(BRIDGE_X, BRIDGE_HALF), stream(BROOK2_X, BROOK2_HALF)],
         extra_trees: vec![Tree { x: PINE_X as i32, y: pine_y as i32, v: 5, tone: 5, rim: 0 }],
         clear: vec![(PINE_X, pine_y, 20.0)],
         ..Default::default()
     }
+}
+
+/// The whole world, the meadow and then the wood: one hillside, no seam.
+pub fn whole_shape(seed: i64) -> Shape {
+    let mut s = shape(seed);
+    crate::wood::extend(&mut s, seed);
+    s
 }
 
 /// Where the path runs into and out of the water of the stream crossing it at x0.
@@ -186,6 +201,7 @@ pub enum KiteState {
     Dropped,
 }
 
+#[derive(Clone, Copy, Debug)]
 pub struct Kite {
     pub x: f64,
     pub y: f64, // the ground point under it
@@ -230,6 +246,8 @@ pub struct GhostView {
     pub wet: bool,
     /// which frame of the pose, when it matters (walking)
     pub frame: Option<usize>,
+    /// drawn whole and see-through at this opacity, rather than thinned by the dither
+    pub alpha: Option<f64>,
 }
 
 /// Wordless hints: small pictures over his head.
@@ -666,7 +684,9 @@ impl Chapter {
         // ---- the opening and the ending
         if self.act == Act::Past {
             self.veil = (self.veil - dt / 3.0).max(0.0);
-        } else if player.x > self.end_x {
+        } else if self.num == 1 && player.x > self.end_x + WALK_ON {
+            self.ended = true; // on into the wood (no fade: the wood takes over)
+        } else if self.num == 2 && player.x > self.end_x {
             self.veil = (self.veil + dt / 3.5).min(1.0);
             if self.veil >= 1.0 {
                 self.ended = true;
@@ -868,7 +888,7 @@ impl Chapter {
                 pose = if self.leaving < 0.5 { Pose::Recline } else { Pose::Sit };
             }
         }
-        Some(GhostView { x: a.x, y: a.y, pose, right, wet: matches!(a.echo, Echo::Brook(_)), frame: None })
+        Some(GhostView { x: a.x, y: a.y, pose, right, wet: matches!(a.echo, Echo::Brook(_)), frame: None, alpha: None })
     }
 
     /// The other one as drawn this frame, and how much of them shows: a memory where he
@@ -1160,7 +1180,7 @@ impl Chapter {
                 if dist.abs() < 1.0 && k.leg < 2 && (k.z - tz).abs() < 2.0 {
                     k.state = if k.leg == 0 { KiteState::Resting } else { KiteState::Caught };
                 }
-                if k.leg == 2 && k.x > CLOSE_AT + 120.0 {
+                if k.leg == 2 && k.x > KITE_AWAY + 400.0 {
                     k.state = KiteState::Away;
                 }
             }

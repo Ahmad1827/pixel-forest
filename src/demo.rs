@@ -686,7 +686,7 @@ impl Autopilot {
                 (1, edge && self.since > 0.6, false)
             }
             Step::IntoTheWood => {
-                if ch.veil > 0.3 {
+                if g.player.x > crate::chapter::END_X + 300.0 {
                     self.snap("24_into_the_wood");
                 }
                 (1, false, false)

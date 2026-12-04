@@ -28,8 +28,8 @@ alone on the same hilltop, a broken end of string in his hand, the kite far off 
 Lying still anywhere, he remembers: the light warms and the other one is there again, wherever that
 place keeps them: beside him in the grass, standing in a brook where a stone is missing, under the
 pine looking up, on the bridge. The further downhill, the fainter it gets. When he gets up, they
-don't go at once: they turn and watch him walk away, and only then fade. Then the meadow closes into
-the dark forest and the picture fades.
+don't go at once: they turn and watch him walk away, and only then fade. Then he walks on for a while
+as the meadow closes into the forest around him, and it becomes the wood without a break.
 
 **Chapter 2, the Wood (holding on).** Where the meadow closes, the wood begins: dim under the
 trees, with light only coming down in shafts. The kite drifts on ahead and snags in a dead tree.
@@ -61,7 +61,7 @@ tightly: the puzzles are in what to do, and in what order.
   one stands up with the kite in their arms and looks at him, the music rises, and they go
   together. He walks on alone.
 
-When the meadow closes, the wood follows on by itself. After the wood fades out, any key starts
+The meadow and the wood are one world: he walks out of the one and into the other. After the wood fades out, any key starts
 again from the meadow. `--chapter 2` (or `PF_CHAPTER=2`) starts in the wood.
 
 There are no words, but small pictures over his head show what can be done when it's new: arrows to

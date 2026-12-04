@@ -237,7 +237,9 @@ impl Lighting {
     pub fn apply(&self, surf: &mut Canvas, world: &World, cam_x: i64, cam_y: i64, t: f64) {
         let base = cam_x as f64 - SUN_U * cam_y as f64;
         let uc = base + W as f64 / 2.0;
-        let center = world.sun_center(uc) + 108.0 + (t * 0.3).sin() * 2.0;
+        // (the shaft holds still: any drift would crawl its dithered edge over the ground)
+        let _ = t;
+        let center = world.sun_center(uc) + 108.0;
         let day = world.daylight(cam_x as f64 + W as f64 / 2.0); // 1 except where a chapter grows dark
         if day < 0.02 {
             return;
@@ -260,7 +262,8 @@ impl Lighting {
                 if day < 1.0 {
                     amt *= day;
                 }
-                let step = (amt + bayer(x as i64, y as i64) as f64 - 0.5).floor() as i64;
+                // the dither is pinned to the world, not the screen, so it moves with the ground
+                let step = (amt + bayer(x as i64 + cam_x, y as i64 + cam_y) as f64 - 0.5).floor() as i64;
                 let ni = (ri as i64 + step).clamp(0, P::RAMP.len() as i64 - 1) as usize;
                 let c = P::RAMP[ni];
                 surf.px[i] = [c[0], c[1], c[2], p[3]];
@@ -272,7 +275,8 @@ impl Lighting {
 /// The warm light of a memory: every ramp colour moves up the ramp by up to one step
 /// (the lit greens more than the shadows), dithered, so it stays on the palette.
 /// The cool misty grass warms into the meadow's half-light.
-pub fn warm(surf: &mut Canvas, w: f64) {
+/// `cam` is the world position of the canvas' top-left: the dither is pinned to the world.
+pub fn warm(surf: &mut Canvas, w: f64, cam: (i64, i64)) {
     for y in 0..surf.h {
         for x in 0..surf.w {
             let i = (y * surf.w + x) as usize;
@@ -280,7 +284,7 @@ pub fn warm(surf: &mut Canvas, w: f64) {
             if p[3] == 0 {
                 continue;
             }
-            let b = bayer(x as i64, y as i64) as f64;
+            let b = bayer(x as i64 + cam.0, y as i64 + cam.1) as f64;
             let c = match ramp_of(p) {
                 Some(ri) => {
                     let amt = w * if ri >= 3 { 1.0 } else { 0.5 };
@@ -295,7 +299,8 @@ pub fn warm(surf: &mut Canvas, w: f64) {
     }
 }
 
-/// Dithered dark edges, strongest in the corners: how a memory is framed.
+/// Soft dark edges, strongest in the corners: how a memory is framed. (Smooth, not
+/// dithered: a dither fixed to the screen would crawl over the world as it moves.)
 pub fn vignette(surf: &mut Canvas, strength: f64) {
     let (cx, cy) = (surf.w as f64 / 2.0, surf.h as f64 / 2.0);
     for y in 0..surf.h {
@@ -303,7 +308,7 @@ pub fn vignette(surf: &mut Canvas, strength: f64) {
             let (u, v) = ((x as f64 + 0.5 - cx) / cx, (y as f64 + 0.5 - cy) / cy);
             let e = u * u * 0.8 + v * v;
             let k = crate::world::smoothstep(0.45, 1.6, e) * strength;
-            let a = if (bayer(x as i64, y as i64) as f64) < k { 255 } else { 0 };
+            let a = (k.clamp(0.0, 1.0) * 255.0).round() as u8;
             surf.set_rgba(x, y, [P::INK[0], P::INK[1], P::INK[2], a]);
         }
     }

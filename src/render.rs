@@ -54,7 +54,7 @@ pub enum Prop {
 pub enum Layer {
     Back,
     Front,
-    /// the dithered black of a fade, fixed to the screen
+    /// the black of a fade, fixed to the screen
     Veil,
     /// the soft dark edges of a memory
     Vignette,
@@ -147,15 +147,14 @@ fn build_props() -> HashMap<Prop, Canvas> {
 
 /// Chapter `num`'s world and the walker as he starts it (the meadow from `seed`).
 fn chapter_world(seed: i64, num: u8) -> (World, Player) {
-    if num == 2 {
-        let world = World::shaped(wood::SEED, wood::shape(wood::SEED));
-        let player = wood::start_player(&world);
-        (world, player)
+    // one world for both: the wood goes on from where the meadow closes
+    let world = World::shaped(seed, chapter::whole_shape(seed));
+    let player = if num == 2 {
+        wood::start_player(&world)
     } else {
-        let world = World::shaped(seed, chapter::shape(seed));
-        let player = chapter::start_player(&world);
-        (world, player)
-    }
+        chapter::start_player(&world)
+    };
+    (world, player)
 }
 
 impl Game {
@@ -175,6 +174,7 @@ impl Game {
             props: build_props(),
             veil: Canvas::new(CW, CH),
             veil_at: -1.0,
+
             vignette: Canvas::new(CW, CH),
             vignette_at: -1.0,
             ghosts: sprites::build_ghosts(&adult),
@@ -216,6 +216,19 @@ impl Game {
         self.t = 0.0;
     }
 
+    /// On from the meadow into the wood. It is the same world and he is still walking:
+    /// nothing on the screen changes, only what the chapter asks of him. The kite flies
+    /// on where it was.
+    fn walk_into_wood(&mut self) {
+        let kite = self.chapter.kite;
+        self.chapter = Chapter::new(2, &self.world, &self.player);
+        self.chapter.veil = 0.0;
+        if kite.state == KiteState::Flying {
+            let k = &mut self.chapter.kite;
+            (k.x, k.y, k.z, k.flutter) = (kite.x, kite.y, kite.z, kite.flutter);
+        }
+    }
+
     /// Every sprite `compose` may ask for (to upload them once).
     pub fn all_sprites(&self) -> Vec<Sprite> {
         let mut v = Vec::new();
@@ -247,8 +260,11 @@ impl Game {
     /// `act` picks up or puts down.
     pub fn step(&mut self, dt: f64, dx: i32, jump: bool, act: bool, lie: bool) {
         if self.chapter.ended && self.chapter.num == 1 {
-            self.load(2); // the meadow has closed: on into the wood
-            return;
+            self.walk_into_wood(); // the meadow has closed: on into the wood
+        }
+        if self.chapter.num == 2 {
+            // a slower walk under the trees, slowing gradually
+            self.player.pace += (wood::PACE - self.player.pace).clamp(-0.1 * dt, 0.1 * dt);
         }
         let (dx, jump, lie) = self.chapter.input(&self.player, dx, jump, lie);
         let prev_x = self.player.x;
@@ -327,8 +343,8 @@ impl Game {
         self.light.apply(&mut self.back, &self.world, cx, cy, self.t);
         let warm = self.chapter.warmth();
         if warm > 0.01 {
-            lighting::warm(&mut self.back, warm);
-            lighting::warm(&mut self.front, warm);
+            lighting::warm(&mut self.back, warm, (cx, cy));
+            lighting::warm(&mut self.front, warm, (cx, cy));
         }
         let vq = (warm * 16.0).round() / 16.0;
         if self.vignette_at != vq {
@@ -338,10 +354,11 @@ impl Game {
         self.draw_dark(cx, cy);
         if self.veil_at != self.chapter.veil {
             self.veil_at = self.chapter.veil;
-            let v = self.veil_at as f32;
+            // an even darkening: a dither fixed to the screen would crawl over the ground
+            // as the camera moves under it
+            let a = (self.veil_at.clamp(0.0, 1.0) * 255.0).round() as u8;
             for y in 0..CH {
                 for x in 0..CW {
-                    let a = if v >= 1.0 || bayer(x as i64, y as i64) < v { 255 } else { 0 };
                     self.veil.set_rgba(x, y, [P::INK[0], P::INK[1], P::INK[2], a]);
                 }
             }
@@ -766,7 +783,10 @@ impl Game {
             // where he remembers them depends on where he lies: the places remember
             let (gx, gy, pose, right, wet) = (g.x, g.y, g.pose, g.right, g.wet);
             // grounded by a shadow that comes and goes with the memory
-            let alpha = (255.0 * level as f64 / sprites::GHOST_LEVELS as f64) as u8;
+            let alpha = (255.0
+                * g.alpha
+                    .unwrap_or(level as f64 / sprites::GHOST_LEVELS as f64))
+                as u8;
             if !wet {
                 let lying = matches!(pose, Pose::Lie | Pose::Recline | Pose::Sit);
                 let sh = Sprite::Shadow(if lying { 2 } else { 0 });
