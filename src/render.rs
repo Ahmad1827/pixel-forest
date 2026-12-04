@@ -16,6 +16,7 @@ use crate::lighting::{self, bayer, ihash, Lighting};
 use crate::palette::{self as P, Rgb};
 use crate::player::{EventKind, Player, State, FOOT_Y};
 use crate::sprites::{self, lit_index, BoyFrames, Pose, TreeKey, TuftKey, ADULT_POSES, LIGHTS, POSES};
+use crate::wood;
 use crate::world::{Camera, World, VIEW_H, VIEW_W};
 
 pub const CW: i32 = lighting::W;
@@ -45,6 +46,7 @@ pub enum Prop {
     /// leaning -1, 0, 1; worn (years later)
     Kite(i32, bool),
     KiteFlat,
+    KiteHeld,
     KiteShadow,
 }
 
@@ -56,6 +58,8 @@ pub enum Layer {
     Veil,
     /// the soft dark edges of a memory
     Vignette,
+    /// the wood's dark stretch (moves with the world)
+    Dark,
 }
 
 /// One screen-space draw. Sizes are in window pixels; sprites are stretched to
@@ -92,6 +96,8 @@ pub fn view_scale(ww: i32, wh: i32) -> i32 {
 }
 
 pub struct Game {
+    /// the meadow's seed
+    pub seed: i64,
     pub world: World,
     pub player: Player,
     pub cam: Camera,
@@ -116,6 +122,9 @@ pub struct Game {
     front_rows: (i32, i32),
     pub veil: Canvas,
     veil_at: f64,
+    /// the wood's dark stretch, with the light of the remembered figure cut out of it
+    pub dark: Canvas,
+    dark_on: bool,
     pub vignette: Canvas,
     vignette_at: f64,
     pub t: f64,
@@ -131,19 +140,36 @@ fn build_props() -> HashMap<Prop, Canvas> {
         }
     }
     m.insert(Prop::KiteFlat, sprites::kite_flat());
+    m.insert(Prop::KiteHeld, sprites::kite_held());
     m.insert(Prop::KiteShadow, sprites::kite_shadow());
     m
 }
 
-impl Game {
-    pub fn new(seed: i64) -> Self {
+/// Chapter `num`'s world and the walker as he starts it (the meadow from `seed`).
+fn chapter_world(seed: i64, num: u8) -> (World, Player) {
+    if num == 2 {
+        let world = World::shaped(wood::SEED, wood::shape(wood::SEED));
+        let player = wood::start_player(&world);
+        (world, player)
+    } else {
         let world = World::shaped(seed, chapter::shape(seed));
         let player = chapter::start_player(&world);
+        (world, player)
+    }
+}
+
+impl Game {
+    /// The game at the start of chapter `num` (1 the meadow, 2 the wood).
+    pub fn new(seed: i64, num: u8) -> Self {
+        let (world, player) = chapter_world(seed, num);
         let adult = sprites::build_adult();
         let mut cam = Camera::new(0.0, 0.0);
         cam.snap(player.x, player.y);
         Game {
-            chapter: Chapter::new(&world, &player),
+            chapter: Chapter::new(num, &world, &player),
+            seed,
+            dark: Canvas::new(CW, CH),
+            dark_on: false,
             seeds: Seeds::new(),
             drift: 0.0,
             props: build_props(),
@@ -174,11 +200,16 @@ impl Game {
 
     /// Back to the hilltop, as at the start (the sprites are kept).
     pub fn restart(&mut self) {
-        let seed = self.world.seed;
-        self.world = World::shaped(seed, chapter::shape(seed));
-        self.player = chapter::start_player(&self.world);
+        self.load(1);
+    }
+
+    /// Begin chapter `num` (the sprites are kept).
+    pub fn load(&mut self, num: u8) {
+        (self.world, self.player) = chapter_world(self.seed, num);
+        self.light = Lighting::new(sprites::tree_shadows());
+        self.tufts = Tufts::new();
         self.cam.snap(self.player.x, self.player.y);
-        self.chapter = Chapter::new(&self.world, &self.player);
+        self.chapter = Chapter::new(num, &self.world, &self.player);
         self.flecks = Flecks::new();
         self.seeds = Seeds::new();
         self.drift = 0.0;
@@ -215,12 +246,16 @@ impl Game {
     /// Advance the simulation by dt seconds (t has already been advanced by the caller's clock).
     /// `act` picks up or puts down.
     pub fn step(&mut self, dt: f64, dx: i32, jump: bool, act: bool, lie: bool) {
+        if self.chapter.ended && self.chapter.num == 1 {
+            self.load(2); // the meadow has closed: on into the wood
+            return;
+        }
         let (dx, jump, lie) = self.chapter.input(&self.player, dx, jump, lie);
         let prev_x = self.player.x;
         if lie && dx == 0 && !jump {
             if matches!(self.player.state, State::Lying | State::Settling) {
                 self.player.get_up();
-            } else {
+            } else if self.chapter.can_lie(&self.world, &self.player) {
                 self.player.lie_down();
             }
         }
@@ -272,7 +307,8 @@ impl Game {
             // sorted back to front
             let shape = (t.x as i64 * 31 + t.y as i64 * 17).rem_euclid(sprites::SHAPES as i64) as i32;
             let img = &self.trees[&(t.v, shape, t.tone, t.rim)];
-            let in_front = t.y as f64 > self.player.y;
+            // in front of the path or behind it, wherever he is (no tree swaps sides as he walks)
+            let in_front = t.y as f64 > self.world.path_y(t.x as f64) + FOOT_Y + 0.5;
             let layer = if in_front { &mut self.front } else { &mut self.back };
             let (x, y) = (t.x - img.w / 2 - cx as i32, t.y - img.h + 2 - cy as i32);
             if in_front {
@@ -299,6 +335,7 @@ impl Game {
             self.vignette_at = vq;
             lighting::vignette(&mut self.vignette, vq * 0.75);
         }
+        self.draw_dark(cx, cy);
         if self.veil_at != self.chapter.veil {
             self.veil_at = self.chapter.veil;
             let v = self.veil_at as f32;
@@ -307,6 +344,163 @@ impl Game {
                     let a = if v >= 1.0 || bayer(x as i64, y as i64) < v { 255 } else { 0 };
                     self.veil.set_rgba(x, y, [P::INK[0], P::INK[1], P::INK[2], a]);
                 }
+            }
+        }
+    }
+
+    /// The wood's things on the ground: the fallen trunk along the path, the dead tree
+    /// the kite is snagged in, and the kite where he left it.
+    fn draw_wood(&self, d: &mut Vec<Draw>, to_screen: &dyn Fn(f64, f64) -> (i32, i32), s: i32) {
+        let ch = &self.chapter;
+        let Some(w) = &ch.wood else { return };
+        let dot = |d: &mut Vec<Draw>, x: f64, y: f64, col: Rgb| {
+            let (sx, sy) = to_screen(x, y);
+            d.push(Draw::Rect { x: sx, y: sy, w: s, h: s, col });
+        };
+        let feet = |x: f64| (self.world.path_y(x) + FOOT_Y).round();
+        let lit = |x: f64, y: f64| self.world.sun(x, y) > 0.35;
+        // the dead tree, grey and bare, behind the path
+        let (tx, ty) = (wood::HANG_X - 6.0, (self.world.path_y(wood::HANG_X) - 10.0).round());
+        for k in 0..96 {
+            let y = ty - k as f64;
+            let lean = (k as f64 * 0.04).round();
+            let wdt = if k < 6 { 4 } else if k < 60 { 3 } else { 2 };
+            for i in 0..wdt {
+                let col = if i == 0 { P::STONE_R[2] } else if i == wdt - 1 { P::STONE_R[4] } else { P::STONE_R[3] };
+                dot(d, tx + i as f64 + lean, y, col);
+            }
+        }
+        // bare branches, one reaching out over the trunk where the kite hangs
+        for (k0, len, dir, drop) in [(40, 14.0, -1.0, 0.5), (58, 18.0, 1.0, 0.25), (70, 10.0, -1.0, 0.7), (80, 8.0, 1.0, 0.6)] {
+            for i in 0..len as i32 {
+                let fi = i as f64;
+                dot(d, tx + 1.0 + (k0 as f64 * 0.04).round() + dir * fi, ty - k0 as f64 + (fi * drop).round() - fi * 0.4, P::STONE_R[3]);
+            }
+        }
+        // the fallen trunk lying along the path: a round body of bark, lit along the top
+        // and dark underneath, with long grain, moss on its back, two knots and two
+        // broken-off branches; its root plate stands up at one end, the other end is
+        // snapped off, pale and splintered
+        let l = w.trunk;
+        let (x0, x1) = (l.x0.round() as i64, l.x1.round() as i64);
+        let hash = crate::lighting::ihash;
+        // the root plate: a clod of earth and roots standing on end, taller than the trunk
+        let (rx, rb) = (x0 as f64 - 1.0, feet(l.x0) + 4.0);
+        let rh = (l.h * 1.45).round();
+        for k in 0..=(rh as i64) {
+            let v = k as f64 / rh; // 0 at the ground, 1 at the top
+            let half = (1.0 - (2.0 * v - 1.0).powi(2)).max(0.0).sqrt() * 2.6 + 0.6;
+            for dx in -(half.round() as i64)..=0 {
+                let col = if dx == -(half.round() as i64) {
+                    P::D2 // its lit rim
+                } else if hash(dx, k, 93) < 0.22 {
+                    P::COAT_R[4] // a root end
+                } else if hash(dx, k / 2, 96) < 0.5 {
+                    P::BG
+                } else {
+                    P::D1
+                };
+                dot(d, rx + dx as f64, rb - k as f64 - 1.0, col);
+            }
+        }
+        // roots straggling out of it
+        for (i, (len, at, lean)) in [(7.0, 0.25, 0.35), (6.0, 0.55, -0.2), (5.0, 0.8, -0.6), (4.0, 0.95, 0.2)].iter().enumerate() {
+            let y0 = rb - 1.0 - at * rh;
+            for j in 1..=(*len as i64) {
+                let jf = j as f64;
+                let y = y0 + (jf * lean).round() + if i == 0 { (jf * 0.3).round() } else { 0.0 };
+                dot(d, rx - 3.0 - jf, y, if j as f64 > len - 2.0 { P::COAT_R[3] } else { P::COAT_R[4] });
+            }
+        }
+        for xi in x0..=x1 {
+            let x = xi as f64;
+            let base = feet(x) + 3.0;
+            let broken = xi > x1 - 3;
+            // the snapped end is ragged and lower
+            let ragged = if broken { 2.0 + (hash(xi, 0, 94) as f64 * 5.0).round() } else { 0.0 };
+            let top = base - l.h + ragged;
+            let n = (base - top) as i64;
+            let sun = lit(x, top);
+            let moss = hash(xi.div_euclid(5), 0, 95) < 0.55 || hash(xi.div_euclid(3), 1, 95) < 0.25;
+            for r in 0..=n {
+                let y = top + r as f64;
+                let v = (r as f64 + ragged) / l.h; // 0 on top .. 1 underneath, as if whole
+                // the grain: long dark lines along the trunk, broken here and there
+                let grain = r % 3 == 1 && hash(xi.div_euclid(7) + r * 13, r, 91) < 0.55;
+                let col = if broken && r < 2 {
+                    P::COAT_R[1] // splinters
+                } else if xi == x1 {
+                    if v > 0.85 { P::BG0 } else if hash(0, r, 97) < 0.5 { P::COAT_R[1] } else { P::COAT_R[2] } // the pale snapped face
+                } else if r == 0 {
+                    if moss { P::MOSS_R[if sun { 1 } else { 2 }] } else { P::COAT_R[if sun { 2 } else { 3 }] }
+                } else if v < 0.14 {
+                    if moss && r < 3 { P::MOSS_R[if sun { 0 } else { 1 }] } else { P::COAT_R[if sun { 1 } else { 2 }] }
+                } else if v < 0.42 {
+                    if grain { P::COAT_R[3] } else { P::COAT_R[2] }
+                } else if v < 0.78 {
+                    if grain { P::COAT_R[4] } else { P::COAT_R[3] }
+                } else if v < 0.92 {
+                    P::COAT_R[4]
+                } else {
+                    P::BG0 // the shadow underneath, where it lies on the ground
+                };
+                dot(d, x, y, col);
+            }
+        }
+        // knots, and two branches snapped off short, standing up from its back
+        for &(at, row) in &[(17i64, 0.5), (38, 0.35)] {
+            let x = (x0 + at) as f64;
+            let y = feet(x) + 3.0 - l.h + (row * l.h).round();
+            for (dx, dy, col) in [(0.0, 0.0, P::BG0), (1.0, 0.0, P::COAT_R[4]), (0.0, -1.0, P::COAT_R[4]), (-1.0, 0.0, P::COAT_R[2])] {
+                dot(d, x + dx, y + dy, col);
+            }
+        }
+        for &(at, len) in &[(12i64, 5), (30, 3)] {
+            let x = (x0 + at) as f64;
+            let top = feet(x) + 3.0 - l.h;
+            for k in 1..=len {
+                let lean = -(k as f64 * 0.5).round();
+                dot(d, x + lean, top - k as f64, P::COAT_R[3]);
+                dot(d, x + lean + 1.0, top - k as f64, P::COAT_R[4]);
+            }
+            dot(d, x - (len as f64 * 0.5).round(), top - len as f64 - 1.0, P::COAT_R[1]); // the snapped tip
+        }
+        // the kite, set down in the leaves
+        let k = &ch.kite;
+        if k.state == KiteState::Dropped {
+            let (sx, sy) = to_screen(k.x - 4.0, k.y - 1.0);
+            let c = self.sprite(Sprite::Prop(Prop::KiteFlat));
+            d.push(Draw::Sprite { sprite: Sprite::Prop(Prop::KiteFlat), x: sx, y: sy, w: c.w * s, h: c.h * s, alpha: 255 });
+        }
+    }
+
+    /// The wood's dark stretch over everything in it: a deep, soft dark that leaves the
+    /// shapes of the trees just visible, opened only by the kite's light around him.
+    fn draw_dark(&mut self, cx: i64, cy: i64) {
+        let Some(shape) = &self.world.shape else { return };
+        let on = shape.dark.is_some_and(|(a, b)| (cx as f64) < b + 40.0 && (cx + CW as i64) as f64 > a - 40.0);
+        if !on {
+            if self.dark_on {
+                self.dark.fill([0, 0, 0, 0]);
+                self.dark_on = false;
+            }
+            return;
+        }
+        self.dark_on = true;
+        let light = self.chapter.kite_light();
+        let zone: Vec<f64> = (0..CW).map(|x| shape.darkness((cx + x as i64) as f64)).collect();
+        for y in 0..CH {
+            let wy = (cy + y as i64) as f64;
+            for x in 0..CW {
+                let z = zone[x as usize];
+                let mut d = z * 0.8;
+                if z > 0.0 {
+                    if let Some((lx, ly, r)) = light {
+                        let dist = ((cx + x as i64) as f64 - lx).hypot((wy - (ly - 8.0)) * 1.25);
+                        d *= 0.12 + 0.88 * crate::world::smoothstep(r * 0.25, r, dist);
+                    }
+                }
+                self.dark.set_rgba(x, y, [P::INK[0], P::INK[1], P::INK[2], (d * 255.0) as u8]);
             }
         }
     }
@@ -490,10 +684,18 @@ impl Game {
             let c = self.sprite(Sprite::Prop(Prop::KiteShadow));
             d.push(Draw::Sprite { sprite: Sprite::Prop(Prop::KiteShadow), x: sx, y: sy, w: c.w * s, h: c.h * s, alpha: a });
         }
+        let remembered = ch.remembered_slot();
         for (i, sl) in ch.slots.iter().enumerate() {
-            if sl.filled {
+            if sl.filled || remembered == Some(i) {
                 let (sx, sy) = to_screen(sl.x - 3.0, sl.y - 1.0);
-                d.push(big(self, Sprite::Prop(Prop::StepStone), sx, sy));
+                let mut stone = big(self, Sprite::Prop(Prop::StepStone), sx, sy);
+                if !sl.filled {
+                    // there again only while he remembers it
+                    if let Draw::Sprite { alpha, .. } = &mut stone {
+                        *alpha = (255.0 * ch.ghost_level() as f64 / sprites::GHOST_LEVELS as f64) as u8;
+                    }
+                }
+                d.push(stone);
                 // the brook breaking round it
                 let ph = ((t * 3.0 + i as f64 * 1.7) as i64).rem_euclid(3);
                 px(P::MIST)(&mut d, to_screen(sl.x - 4.0 - (ph == 0) as i32 as f64, sl.y + 2.0));
@@ -503,7 +705,11 @@ impl Game {
                 }
             }
         }
-        self.draw_bridge(&mut d, &to_screen, s);
+        if ch.num == 1 {
+            self.draw_bridge(&mut d, &to_screen, s);
+        } else {
+            self.draw_wood(&mut d, &to_screen, s);
+        }
         for (i, st) in ch.stones.iter().enumerate() {
             if st.at == StoneAt::Ground {
                 let (sx, sy) = to_screen(st.x - 2.0, st.y - 2.0);
@@ -556,8 +762,7 @@ impl Game {
             let (ax, ay) = to_screen(c.x - sprites::ADULT_ANCHOR.0, cy - sprites::ADULT_ANCHOR.1);
             d.push(big(self, Sprite::Adult(c.facing_right, self.light_at(c.x, cy), pose, fi), ax, ay));
         }
-        let level = ch.ghost_level();
-        if let Some(g) = ch.ghost_view(p) {
+        if let Some((g, level)) = ch.ghost(p) {
             // where he remembers them depends on where he lies: the places remember
             let (gx, gy, pose, right, wet) = (g.x, g.y, g.pose, g.right, g.wet);
             // grounded by a shadow that comes and goes with the memory
@@ -570,7 +775,7 @@ impl Game {
                 d.push(Draw::Sprite { sprite: sh, x: sx - shc.w * s / 2, y: sy - shc.h * s / 2, w: shc.w * s, h: shc.h * s, alpha });
             }
             let n = self.ghosts.keys().filter(|k| k.0 == right && k.1 == level && k.2 == pose).count().max(1);
-            let fi = ((t / 1.5) as usize + 1) % n; // breathing out of step with him
+            let fi = g.frame.map_or(((t / 1.5) as usize + 1) % n, |f| f % n); // breathing out of step with him
             let sink = if wet { 3.0 } else { 0.0 };
             let (ax, ay) = to_screen(gx - sprites::ADULT_ANCHOR.0, gy + sink - sprites::ADULT_ANCHOR.1);
             d.push(big(self, Sprite::Ghost(right, level, pose, fi), ax, ay));
@@ -580,20 +785,29 @@ impl Game {
                 px(P::MIST)(&mut d, to_screen(gx - 3.0 - (ph == 0.0) as i32 as f64, gy + 1.0));
                 px(P::MIST)(&mut d, to_screen(gx + 3.0 + (ph == 1.0) as i32 as f64, gy + 1.0));
             }
+            if ch.ghost_has_kite() {
+                // at the last, the kite in their arms, going with them
+                let dir = if right { 1.0 } else { -1.0 };
+                let (sx, sy) = to_screen(gx + dir * 3.0 - 3.0, gy - 14.0);
+                let c = self.sprite(Sprite::Prop(Prop::KiteHeld));
+                d.push(Draw::Sprite { sprite: Sprite::Prop(Prop::KiteHeld), x: sx, y: sy, w: c.w * s, h: c.h * s, alpha });
+            }
         }
 
         // soft contact shadow: longer when he lies down, smaller and fainter the higher he jumps
         let lying = p.lying_down();
         let sh = &self.shadows[lying as usize];
         let (mut sw, mut shh, mut alpha) = (sh.w * s, sh.h * s, 255u8);
-        if p.z > 0.5 {
-            let k = (1.0 - p.z / 30.0).max(0.45);
+        let floor = p.floor_at(p.x); // on a stone or a trunk, the shadow is on that
+        let rise = p.z - floor;
+        if rise > 0.5 {
+            let k = (1.0 - rise / 30.0).max(0.45);
             sw = 2.max((sw as f64 * k) as i32);
             shh = 2.max((shh as f64 * k) as i32);
             alpha = (255.0 * (0.55 + 0.45 * k)) as u8;
         }
         if p.wade == 0.0 {
-            let (sx, sy) = to_screen(p.x + if lying { 1.5 } else { 0.5 }, p.y + 0.5);
+            let (sx, sy) = to_screen(p.x + if lying { 1.5 } else { 0.5 }, p.y + 0.5 - floor);
             d.push(Draw::Sprite {
                 sprite: Sprite::Shadow(lying as usize),
                 x: sx - sw.div_euclid(2),
@@ -607,7 +821,32 @@ impl Game {
         let (pose, fi) = p.frame();
         let (bx, by) = to_screen(p.x - sprites::ANCHOR.0, p.y - p.z + p.wade - sprites::ANCHOR.1);
         let light = self.light_at(p.x, p.y);
+        let held_kite = k.state == KiteState::Carried;
+        let dir = if p.facing_right { 1.0 } else { -1.0 };
+        let (kx, ky) = (p.x + dir * 3.0, p.y - p.z - 8.0); // in his arms, against his chest
+        if held_kite {
+            // its string trails behind him along the ground
+            let end = (p.x - dir * 14.0, p.y + 1.0);
+            let pts: Vec<(f64, f64)> = (0..=10)
+                .map(|i| {
+                    let u = i as f64 / 10.0;
+                    (kx + (end.0 - kx) * u, ky + 4.0 + (end.1 - ky - 4.0) * u.powf(0.6) + (t * 1.3 + u * 6.0).sin() * 0.4 * u)
+                })
+                .collect();
+            pixel_line(&mut d, &pts, P::SHOE_R[2]);
+        }
         d.push(big(self, Sprite::Boy(p.facing_right, light, pose, fi), bx, by));
+        if held_kite {
+            // its tail hangs down beside his legs, swinging as he walks
+            let sway = (t * 2.2).sin() * 0.8 - p.vx * 0.04;
+            let tail: Vec<(f64, f64)> = (0..=7).map(|i| (kx + sway * i as f64 * 0.2, ky + 4.0 + i as f64)).collect();
+            pixel_line(&mut d, &tail, P::SHIRT_DARK);
+            for &i in &[3usize, 6] {
+                px(P::FLOWER)(&mut d, to_screen(tail[i].0.round() + 1.0, tail[i].1.round()));
+            }
+            let (sx, sy) = to_screen(kx - 3.0, ky - 4.0);
+            d.push(big(self, Sprite::Prop(Prop::KiteHeld), sx, sy));
+        }
         if ch.act == Act::Present && !p.carrying && p.kneel == 0.0 && p.wade == 0.0 {
             // all that is left in his hand: a short end of string
             let (hx, hy) = Chapter::hand(p);
@@ -695,7 +934,7 @@ impl Game {
         }
 
         // ---- the kite, high up
-        if !matches!(k.state, KiteState::Resting | KiteState::Away) {
+        if !matches!(k.state, KiteState::Resting | KiteState::Away | KiteState::Carried | KiteState::Dropped) {
             let tilt = (k.flutter * 1.4).round().clamp(-1.0, 1.0) as i32;
             let (kx, ky) = (k.x, k.y - k.z);
             // its tail streams downwind and below, waving
@@ -742,6 +981,10 @@ impl Game {
             }
             let (sx, sy) = to_screen(kx - 5.0, ky - 5.0);
             d.push(big(self, Sprite::Prop(Prop::Kite(tilt, ch.act == Act::Present)), sx, sy));
+        }
+
+        if self.dark_on {
+            d.push(Draw::Layer { layer: Layer::Dark, x: shift.0, y: shift.1, w: CW * s, h: CH * s, rows: (0, CH) });
         }
 
         // near-black foreground pines, closer to the viewer => faster parallax
@@ -803,6 +1046,7 @@ impl Game {
                         Layer::Front => &self.front,
                         Layer::Veil => &self.veil,
                         Layer::Vignette => &self.vignette,
+                        Layer::Dark => &self.dark,
                     };
                     stretch(src, x, y, w, h, 255);
                 }

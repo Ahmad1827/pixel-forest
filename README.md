@@ -31,6 +31,39 @@ pine looking up, on the bridge. The further downhill, the fainter it gets. When 
 don't go at once: they turn and watch him walk away, and only then fade. Then the meadow closes into
 the dark forest and the picture fades.
 
+**Chapter 2, the Wood (holding on).** Where the meadow closes, the wood begins: dim under the
+trees, with light only coming down in shafts. The kite drifts on ahead and snags in a dead tree.
+The pace is slower (he walks more gently, the picture comes up slowly), and nothing is timed
+tightly: the puzzles are in what to do, and in what order.
+
+- a creek with two of its four stepping stones missing and one stone to hand. Lying down on the
+  bank (only ever on solid ground), he remembers the missing stone nearest to him, and it is there
+  while the other one stands in the water holding it. So the first gap has to be filled for real
+  and the second remembered; the other way round, the second gap is still there (and he wades
+  back out);
+- a fallen trunk along the path, too high to jump. With a stone set against it he can step up and
+  climb on. No loose stones are left this side of the creek, only its own stepping stones: the
+  last one can be lifted out from the bank (and then there is no way back across);
+- the kite, snagged in the dead tree over the trunk, its string hanging down: out of reach from
+  the ground or the stone, but a jump from the top of the trunk catches it. He holds it again, and
+  while he does the light is warm, the old music comes back softly, and the other one walks
+  beside him;
+- the dark: a long stretch with no light, which he will not walk into. Holding the kite he can:
+  it is the only light there, a glow around him with the trees just visible beyond it. Halfway
+  through, a stream he has to jump, and he cannot with his arms full; setting the kite down
+  leaves him in the dark. Where the trees open and the wind gets through, he lies down beside it
+  and the wind lifts it on its string: he flies it again, as he did on the hill, with the other
+  one watching, and with his hands free he can jump. Where the trees close in, it comes down
+  into his arms again;
+- a narrow ravine on the far side: an easy jump, but not with his arms full. He can set the kite
+  down at the edge (the other one kneels beside it, and stays with it) and pick it up again as
+  often as he likes. Only when he jumps across without it is it gone: he turns back, and the other
+  one stands up with the kite in their arms and looks at him, the music rises, and they go
+  together. He walks on alone.
+
+When the meadow closes, the wood follows on by itself. After the wood fades out, any key starts
+again from the meadow. `--chapter 2` (or `PF_CHAPTER=2`) starts in the wood.
+
 There are no words, but small pictures over his head show what can be done when it's new: arrows to
 walk (or which way), the C key to lie down, the E key by a stone or at the water, the
 jump key at the stepping stones.
@@ -42,7 +75,8 @@ stones, and a slow piece of music that plays in the past and comes back only whi
 Run: `cargo run --release -- [seed]` (the release binary is `target/release/pixel-forest`). For
 Windows, with real fullscreen and sound when the code lives in WSL: `cargo build --release --target
 x86_64-pc-windows-gnu`, then run `target/x86_64-pc-windows-gnu/release/pixel-forest.exe`.
-Controls: A/D or arrows walk, Space/W/Up jump, E/S/Down pick up or put down, C lie down / get up,
+Controls: A/D or arrows walk, Space/W/Up jump (onto a stone, up a trunk), E/S/Down pick up or put
+down (a stone, the kite, a stepping stone from the bank), C lie down / get up,
 F11 fullscreen,
 F12 screenshot (shots/), M mute, Esc quit. After the chapter fades out, any key starts it again.
 Press C and he sits, leans back and lies down in the grass (he never does it by himself); press C
@@ -63,7 +97,10 @@ its colour ramp (`palette::RAMP`) with Bayer dithering.
 
 - `src/world.rs` – deterministic world: meadow path, sunlit groves, tree placement in chunks, camera;
   a `Shape` makes it a chapter (where the meadow opens and closes, brooks, hand-placed trees).
-- `src/chapter.rs` – Chapter 1: its layout, the kite, stones and stepping stones, the remembered
+- `src/wood.rs` – Chapter 2: its layout, the creek's remembered stones, the trunk, the kite and
+  the one who walks beside him while he holds it, the dark, and letting go at the ravine.
+- `src/chapter.rs` – the chapters' shared rules (memory, stones, brooks, the kite, hints) and
+  Chapter 1: its layout, the kite, stones and stepping stones, the remembered
   bridge, wind, the fades.
 - `src/demo.rs` – an autopilot that plays the chapter (PF_DEMO and `chapter_run`).
 - `src/lighting.rs` – ground tiles baked once per 64x64 world tile, and the per-frame sun shaft.
@@ -76,7 +113,8 @@ its colour ramp (`palette::RAMP`) with Bayer dithering.
 - `src/main.rs` – window, input and the main loop.
 
 Tools: `cargo run --release --bin chapter_run` plays the chapter headless with the autopilot and saves
-a screenshot of each beat to `shots/run_*.png` (it reports `STUCK` if the chapter can't be finished);
+a screenshot of each beat to `shots/run_*.png` (it reports `STUCK` if the chapter can't be finished;
+`PF_CHAPTER=2` plays the wood);
 `cargo run --release --bin sprite_sheet` writes every sprite to `tools/sprite_sheet.png`;
 `cargo run --release --bin world_preview [seed] [origin_x] [out.png]` draws a side-view map of the
 world and checks that it regenerates identically.
