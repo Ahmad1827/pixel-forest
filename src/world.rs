@@ -141,6 +141,33 @@ pub struct Shape {
     pub extra_trees: Vec<Tree>,
     /// (x, y, r): no generated trees within r of these points
     pub clear: Vec<(f64, f64, f64)>,
+    /// a wood rather than a meadow: a narrow path under the trees, dim except where
+    /// shafts of light come down, opening out at both ends
+    pub wood: bool,
+    /// (x, half width): where light comes down through the canopy (wood only)
+    pub shafts: Vec<(f64, f64)>,
+    /// (from, to): a stretch with no light at all (wood only)
+    pub dark: Option<(f64, f64)>,
+}
+
+impl Shape {
+    /// 0..1: how much a shaft of light comes down at x.
+    fn shaft(&self, x: f64) -> f64 {
+        self.shafts.iter().map(|&(c, h)| 1.0 - smoothstep(h * 0.4, h, (x - c).abs())).fold(0.0, f64::max)
+    }
+
+    /// 0..1: how deep into the dark stretch x is.
+    pub fn darkness(&self, x: f64) -> f64 {
+        match self.dark {
+            Some((a, b)) => smoothstep(a - 4.0, a + 40.0, x) * (1.0 - smoothstep(b - 30.0, b + 20.0, x)),
+            None => 0.0,
+        }
+    }
+
+    /// 0..1 in a wood: how open it is at its two ends (the meadow behind, the way out).
+    fn wood_ends(&self, x: f64) -> f64 {
+        (1.0 - smoothstep(self.open_from - 60.0, self.open_from + 100.0, x)).max(smoothstep(self.close_at - 220.0, self.close_at, x))
+    }
 }
 
 pub struct World {
@@ -162,6 +189,7 @@ impl World {
     pub fn openness(&self, x: f64) -> f64 {
         match &self.shape {
             None => 1.0,
+            Some(s) if s.wood => 0.42 + 0.45 * s.wood_ends(x) + 0.13 * s.shaft(x),
             Some(s) => smoothstep(s.open_from - 140.0, s.open_from, x) * (1.0 - smoothstep(s.close_at - 180.0, s.close_at, x)),
         }
     }
@@ -170,6 +198,7 @@ impl World {
     pub fn daylight(&self, x: f64) -> f64 {
         match &self.shape {
             None => 1.0,
+            Some(s) if s.wood => (0.22 + 0.78 * s.shaft(x).max(s.wood_ends(x))) * (1.0 - s.darkness(x)),
             Some(s) => 1.0 - smoothstep(s.close_at - 260.0, s.close_at - 20.0, x),
         }
     }
@@ -235,10 +264,15 @@ impl World {
     pub fn sun(&self, x: f64, y: f64) -> f64 {
         let u = x - SUN_U * y;
         let s = 1.0 - smoothstep(30.0, 110.0, (u - self.sun_center(u)).abs());
-        if self.shape.is_none() {
-            return s;
+        match &self.shape {
+            None => s,
+            Some(sh) if sh.wood => {
+                // in the wood, only where a shaft comes down (leaning like the light)
+                let u = x - SUN_U * (y - self.path_y(x));
+                sh.shaft(u).max(0.6 * s * sh.wood_ends(x)) * (1.0 - sh.darkness(x))
+            }
+            Some(_) => s * self.daylight(x),
         }
-        s * self.daylight(x)
     }
 
     // ---- chunks -------------------------------------------------------
@@ -268,7 +302,8 @@ impl World {
                         continue;
                     }
                     // where the meadow closes, the lower forest closes in too
-                    front_gap *= 0.15 + 0.85 * self.openness(x);
+                    // (in a wood the lower forest stays well back, so its crowns never hide the path)
+                    front_gap *= if sh.wood { 0.9 } else { 0.15 + 0.85 * self.openness(x) };
                 }
                 let dens = 0.8 + 0.2 * value_noise(s, x / 150.0, y / 150.0, 202);
                 let (p, mut tone, size);

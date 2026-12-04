@@ -11,7 +11,8 @@ use pixel_forest::world::{VIEW_H, VIEW_W};
 
 fn main() {
     let seed: i64 = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(chapter::SEED);
-    let mut game = Game::new(seed);
+    let num = std::env::var("PF_CHAPTER").ok().and_then(|v| v.parse().ok()).unwrap_or(1u8);
+    let mut game = Game::new(seed, num);
     let mut pilot = Autopilot::new();
     let _ = std::fs::create_dir_all("shots");
     let dt = 1.0 / 60.0;
@@ -19,7 +20,7 @@ fn main() {
     let mut frames = 0;
     let bench = std::env::var("PF_BENCH").as_deref() == Ok("1");
     let (mut total, mut worst) = (0.0f64, 0.0f64);
-    while !game.chapter.ended && game.t < 240.0 {
+    while !game.chapter.ended && game.t < 420.0 {
         game.t += dt;
         let (dx, jump, act, lie) = pilot.input(&game);
         game.step(dt, dx, jump, act, lie);

@@ -6,6 +6,7 @@
 //! key starts it again.
 //!
 //! `pixel-forest [seed]`. Environment: PF_SCALE=n sets the starting window scale,
+//! `--chapter 2` or PF_CHAPTER=2 starts in the wood,
 //! PF_DEMO=1 plays the chapter by itself and saves screenshots to shots/.
 
 use std::collections::HashMap;
@@ -23,6 +24,13 @@ use pixel_forest::world::{VIEW_H, VIEW_W};
 
 fn start_scale() -> i32 {
     std::env::var("PF_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(2).max(1)
+}
+
+/// `--chapter 2` (or PF_CHAPTER=2) starts in the wood.
+fn start_chapter() -> u8 {
+    let args: Vec<String> = std::env::args().collect();
+    let arg = args.iter().position(|a| a == "--chapter").and_then(|i| args.get(i + 1)).cloned();
+    arg.or_else(|| std::env::var("PF_CHAPTER").ok()).and_then(|v| v.parse().ok()).filter(|&n| n == 1 || n == 2).unwrap_or(1)
 }
 
 fn window_conf() -> Conf {
@@ -141,9 +149,10 @@ async fn main() {
     let demo = std::env::var("PF_DEMO").as_deref() == Ok("1");
     let seed: i64 = std::env::args()
         .nth(1)
+        .filter(|a| a != "--chapter")
         .and_then(|a| a.parse().ok())
         .unwrap_or(chapter::SEED);
-    let mut game = Game::new(seed);
+    let mut game = Game::new(seed, start_chapter());
     let mut pilot = Autopilot::new();
 
     // every sprite drawn at screen resolution becomes a texture once
@@ -152,6 +161,7 @@ async fn main() {
     let front_tex = texture(&game.front);
     let veil_tex = texture(&game.veil);
     let vignette_tex = texture(&game.vignette);
+    let dark_tex = texture(&game.dark);
 
     let opaque = opaque_material();
     let sounds = Sounds::new().await;
@@ -191,7 +201,7 @@ async fn main() {
                 request_new_screen_size(VIEW_W as f32 * s, VIEW_H as f32 * s);
             }
         }
-        if game.chapter.ended && !demo && get_last_key_pressed().is_some() {
+        if game.chapter.ended && game.chapter.num == 2 && !demo && get_last_key_pressed().is_some() {
             game.restart();
         }
         let (dx, jump, act, lie) = if demo {
@@ -228,6 +238,9 @@ async fn main() {
         if game.chapter.veil > 0.0 {
             veil_tex.update_from_bytes(CW as u32, CH as u32, game.veil.bytes());
         }
+        if game.chapter.wood.is_some() {
+            dark_tex.update_from_bytes(CW as u32, CH as u32, game.dark.bytes());
+        }
         if game.chapter.warmth() > 0.0 {
             vignette_tex.update_from_bytes(CW as u32, CH as u32, game.vignette.bytes());
         }
@@ -250,6 +263,7 @@ async fn main() {
                         Layer::Front => &front_tex,
                         Layer::Veil => &veil_tex,
                         Layer::Vignette => &vignette_tex,
+                        Layer::Dark => &dark_tex,
                     };
                     // only the band that has anything in it: the software renderer pays per pixel
                     let k = h as f32 / CH as f32;

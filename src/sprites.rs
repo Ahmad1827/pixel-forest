@@ -444,6 +444,20 @@ fn carry(dip: i32, near: Leg, far: Leg, breathe: i32) -> Canvas {
     s
 }
 
+/// Holding something light against his chest: arms forward and a little up, no stone.
+fn hold(dip: i32, near: Leg, far: Leg, breathe: i32) -> Canvas {
+    figure(&BOY, dip, near, far, (2, 1), (1, 2), breathe)
+}
+
+fn hold_walk_frames() -> Vec<Canvas> {
+    (0..8)
+        .map(|i| {
+            let dip = if i == 1 || i == 5 { 1 } else { 0 };
+            hold(dip, STEP[i], STEP[(i + 4) % 8], 0)
+        })
+        .collect()
+}
+
 fn carry_walk_frames() -> Vec<Canvas> {
     (0..8)
         .map(|i| {
@@ -531,11 +545,14 @@ pub enum Pose {
     JumpLand,
     CarryWalk,
     CarryStand,
+    /// holding the kite against him, arms round it (the kite is drawn on its own)
+    HoldWalk,
+    HoldStand,
     /// on tiptoe, both arms stretched up after something
     Reach,
 }
 
-pub const POSES: [Pose; 13] = [
+pub const POSES: [Pose; 15] = [
     Pose::Walk,
     Pose::Stand,
     Pose::Crouch,
@@ -548,6 +565,8 @@ pub const POSES: [Pose; 13] = [
     Pose::JumpLand,
     Pose::CarryWalk,
     Pose::CarryStand,
+    Pose::HoldWalk,
+    Pose::HoldStand,
     Pose::Reach,
 ];
 /// The poses the other one has.
@@ -594,6 +613,8 @@ pub fn build_boy() -> Vec<BoyFrames> {
     right.insert(Pose::CarryWalk, carry_walk_frames());
     let still = (0, 0, 0, 0);
     right.insert(Pose::CarryStand, vec![carry(0, still, (0, -1, 0, 0), 0), carry(0, still, (0, -1, 0, 0), 1)]);
+    right.insert(Pose::HoldWalk, hold_walk_frames());
+    right.insert(Pose::HoldStand, vec![hold(0, still, (0, -1, 0, 0), 0), hold(0, still, (0, -1, 0, 0), 1)]);
     // reaching after something: up on his toes, arms high (two frames: stretch, strain)
     right.insert(
         Pose::Reach,
@@ -622,7 +643,7 @@ pub fn build_adult() -> Vec<BoyFrames> {
 pub const GHOST_LEVELS: u8 = 4;
 
 /// The poses the other one is remembered in.
-pub const GHOST_POSES: [Pose; 5] = [Pose::Lie, Pose::Stand, Pose::Crouch, Pose::Sit, Pose::Recline];
+pub const GHOST_POSES: [Pose; 6] = [Pose::Lie, Pose::Stand, Pose::Crouch, Pose::Sit, Pose::Recline, Pose::Walk];
 
 /// The other one as he remembers them: in the sun, with only `level` quarters of the
 /// pixels there (ordered dither). [(facing right, level, pose, frame)]
@@ -762,6 +783,22 @@ pub fn kite(tilt: i32, worn: bool) -> Canvas {
         }
     }
     lit(&s, if worn { 1 } else { 0 })
+}
+
+/// The worn kite held in his arms, upright and a little turned (7x9).
+pub fn kite_held() -> Canvas {
+    let mut s = Canvas::new(7, 9);
+    let rows: [(i32, i32); 9] = [(3, 3), (2, 4), (1, 5), (0, 6), (0, 6), (1, 5), (2, 4), (2, 4), (3, 3)];
+    for (r, &(a, b)) in rows.iter().enumerate() {
+        for x in a..=b {
+            let col = if x < 3 || (x == 3 && r < 3) { P::SHIRT } else { P::SHIRT_DARK };
+            s.set(x, r as i32, col);
+        }
+    }
+    s.set(3, 3, P::SHOE); // where the spars cross
+    s.set_rgba(5, 4, [0, 0, 0, 0]); // the tear
+    s.set(4, 4, P::SHOE);
+    lit(&s, 1)
 }
 
 /// The kite lying in the grass, seen from above at a slant (only ever the worn one).

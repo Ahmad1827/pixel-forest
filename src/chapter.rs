@@ -121,7 +121,7 @@ pub fn start_player(world: &World) -> Player {
 }
 
 /// Where the walker's feet are at x.
-fn feet_y(world: &World, x: f64) -> f64 {
+pub(crate) fn feet_y(world: &World, x: f64) -> f64 {
     world.path_y(x) + FOOT_Y
 }
 
@@ -136,6 +136,7 @@ pub fn shape(seed: i64) -> Shape {
         streams: vec![stream(STREAM_X, STREAM_HALF), stream(BRIDGE_X, BRIDGE_HALF), stream(BROOK2_X, BROOK2_HALF)],
         extra_trees: vec![Tree { x: PINE_X as i32, y: pine_y as i32, v: 5, tone: 5, rim: 0 }],
         clear: vec![(PINE_X, pine_y, 20.0)],
+        ..Default::default()
     }
 }
 
@@ -177,6 +178,12 @@ pub enum KiteState {
     Caught,
     /// gone on ahead, out of reach for good
     Away,
+    /// snagged high in the dead tree in the wood, its string hanging down
+    Snagged,
+    /// in his arms
+    Carried,
+    /// set down in the leaves
+    Dropped,
 }
 
 pub struct Kite {
@@ -184,7 +191,7 @@ pub struct Kite {
     pub y: f64, // the ground point under it
     pub z: f64, // height above that point
     pub state: KiteState,
-    leg: usize, // 0: to the grass past the brook, 1: into the pine, 2: away
+    pub(crate) leg: usize, // 0: to the grass past the brook, 1: into the pine, 2: away (3: the wood)
     pub flutter: f64,
 }
 
@@ -221,6 +228,8 @@ pub struct GhostView {
     pub right: bool,
     /// standing in the brook
     pub wet: bool,
+    /// which frame of the pose, when it matters (walking)
+    pub frame: Option<usize>,
 }
 
 /// Wordless hints: small pictures over his head.
@@ -259,7 +268,7 @@ pub struct Stone {
     pub z: f64,
     pub at: StoneAt,
     /// where it lay at first: a stone lost in the water turns up there again
-    home: (f64, f64),
+    pub(crate) home: (f64, f64),
 }
 
 /// A stepping stone place in a brook.
@@ -272,13 +281,19 @@ pub struct Slot {
 const THROW_TIME: f64 = 0.42;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Pending {
+pub(crate) enum Pending {
     None,
     PickUp(usize),
     PutDown,
+    /// the kite, lying where he left it
+    PickKite,
+    /// a stepping stone, out of the creek
+    Lift(usize),
 }
 
 pub struct Chapter {
+    /// which chapter: 1 the meadow, 2 the wood
+    pub num: u8,
     pub act: Act,
     /// the other one (only there in the past)
     pub companion: Player,
@@ -297,13 +312,13 @@ pub struct Chapter {
     /// on the way up, the other one has stopped to wait for him
     pub waiting: bool,
     /// seconds into the present, and whether he has moved yet
-    present_t: f64,
-    moved: bool,
+    pub(crate) present_t: f64,
+    pub(crate) moved: bool,
     /// 0..1: how strongly he remembers right now (present only)
     pub memory: f64,
-    lain: f64,
+    pub(crate) lain: f64,
     /// how warm the light is (drops as soon as he gets up; the figure lingers)
-    glow: f64,
+    pub(crate) glow: f64,
     pub anchor: Option<Anchor>,
     /// seconds since he got up from a memory
     pub leaving: f64,
@@ -317,25 +332,40 @@ pub struct Chapter {
     pub pine_xy: (f64, f64),
     /// wind strength 0..1: sways grass and trees, carries seeds and the kite
     pub gust: f64,
-    gust_hold: f64,
-    gust_peak: f64,
+    pub(crate) gust_hold: f64,
+    pub(crate) gust_peak: f64,
     /// how long he has lain still under the pine
     pub still: f64,
-    pending: Pending,
+    pub(crate) pending: Pending,
     /// he set down the stone to lie down: lie down once it is down
-    lie_after: bool,
-    returning: Option<f64>, // walking back out of the water to this x
-    last_dry: f64,
+    pub(crate) lie_after: bool,
+    pub(crate) returning: Option<f64>, // walking back out of the water to this x
+    pub(crate) last_dry: f64,
     /// 0 clear .. 1 black: the opening fade-in and the closing fade-out
     pub veil: f64,
     pub ended: bool,
-    t: f64,
+    /// past here the picture fades out and the chapter ends
+    pub end_x: f64,
+    /// the wood's own things (chapter 2)
+    pub wood: Option<crate::wood::Wood>,
+    /// what he carries is the kite, not a stone
+    pub held_kite: bool,
+    pub(crate) t: f64,
     /// sounds this frame (stones landing, splashes)
     pub sounds: Vec<crate::sound::Sfx>,
 }
 
 impl Chapter {
-    pub fn new(world: &World, player: &Player) -> Self {
+    /// Chapter `num` (1 the meadow, 2 the wood) in its world, with the walker as he starts.
+    pub fn new(num: u8, world: &World, player: &Player) -> Self {
+        if num == 2 {
+            return crate::wood::begin(world, player);
+        }
+        Self::meadow(world, player)
+    }
+
+    fn meadow(world: &World, player: &Player) -> Self {
+        let mut ch = Self::blank(world, player);
         // three stepping stones in each brook; the first one is missing
         let mut slots = Vec::new();
         for x0 in [STREAM_X, BROOK2_X] {
@@ -353,7 +383,18 @@ impl Chapter {
             })
             .collect();
         let pine = world.shape.as_ref().unwrap().extra_trees[0];
+        ch.slots = slots;
+        ch.stones = stones;
+        ch.bridge = crossing(world, BRIDGE_X);
+        ch.pine_xy = (pine.x as f64, pine.y as f64);
+        ch
+    }
+
+    /// A chapter with nothing in it yet, starting in the past (the meadow's opening).
+    /// Things a chapter has none of sit at NaN, where nothing is ever near them.
+    pub(crate) fn blank(world: &World, player: &Player) -> Self {
         Chapter {
+            num: 1,
             act: Act::Past,
             companion: Player::standing(player.x - 16.0, world),
             together: 0.0,
@@ -379,11 +420,11 @@ impl Chapter {
                 leg: 0,
                 flutter: 0.0,
             },
-            stones,
-            slots,
-            bridge: crossing(world, BRIDGE_X),
+            stones: Vec::new(),
+            slots: Vec::new(),
+            bridge: (f64::NAN, f64::NAN),
             seen_last_brook: false,
-            pine_xy: (pine.x as f64, pine.y as f64),
+            pine_xy: (f64::NAN, f64::NAN),
             gust: 0.1,
             gust_hold: 0.0,
             gust_peak: 0.0,
@@ -394,6 +435,9 @@ impl Chapter {
             last_dry: player.x,
             veil: 1.0,
             ended: false,
+            end_x: END_X,
+            wood: None,
+            held_kite: false,
             t: 0.0,
             sounds: Vec::new(),
         }
@@ -409,9 +453,31 @@ impl Chapter {
         self.anchor.is_some_and(|a| a.echo == Echo::Bridge) && self.ghost_level() > 0
     }
 
-    /// Solid footing at x: dry ground, a stepping stone, or the bridge while it lasts.
+    /// Solid footing at x: dry ground, a stepping stone, a remembered stone, or the
+    /// bridge while it lasts.
     pub fn dry(&self, world: &World, x: f64) -> bool {
-        self.ground(world, x) || self.bridge_up() && x > self.bridge.0 - 3.0 && x < self.bridge.1 + 3.0
+        self.ground(world, x)
+            || self.bridge_up() && x > self.bridge.0 - 3.0 && x < self.bridge.1 + 3.0
+            || self.remembered_slot().is_some_and(|k| (x - self.slots[k].x).abs() <= 3.5)
+    }
+
+    /// Whether he can lie down where he is: on the ground, not on a stepping stone out
+    /// in the water, a stone or a trunk.
+    pub fn can_lie(&self, world: &World, player: &Player) -> bool {
+        player.z < 0.5 && world.water(player.x, feet_y(world, player.x)) <= 0.0
+    }
+
+    /// In the wood a missing stepping stone comes back while he remembers it.
+    pub fn remembered_slot(&self) -> Option<usize> {
+        match self.anchor {
+            Some(Anchor { echo: Echo::Brook(k), .. }) if self.num == 2 && self.ghost_level() > 0 => Some(k),
+            _ => None,
+        }
+    }
+
+    /// A stepping stone is under foot at slot k: really, or remembered.
+    pub fn slot_solid(&self, k: usize) -> bool {
+        self.slots[k].filled || self.remembered_slot() == Some(k)
     }
 
     /// Footing across the water within reach of a hop from x toward dir: a stepping
@@ -428,8 +494,8 @@ impl Chapter {
         while s <= HOP_REACH {
             let p = x + dir * s;
             if self.dry(world, p) {
-                let to = match self.slots.iter().find(|sl| sl.filled && (sl.x - p).abs() <= 3.5) {
-                    Some(sl) => sl.x,
+                let to = match (0..self.slots.len()).find(|&k| self.slot_solid(k) && (self.slots[k].x - p).abs() <= 3.5) {
+                    Some(k) => self.slots[k].x,
                     None => p + dir * 3.0,
                 };
                 return if (to - x).abs() <= HOP_REACH { Some(to) } else { None };
@@ -441,6 +507,9 @@ impl Chapter {
 
     /// At take-off beside a brook, aim the hop at the next footing, if one is in reach.
     fn aim(&self, player: &mut Player, world: &World) {
+        if self.num == 2 && self.aim_at_log(player) {
+            return;
+        }
         if player.vx.abs() < 1.0 {
             return;
         }
@@ -459,12 +528,12 @@ impl Chapter {
     /// Filter the player's input: while he wades back out of the water, he does that.
     /// `lie` is the rest key: lie down, or get up again.
     pub fn input(&mut self, player: &Player, dx: i32, jump: bool, lie: bool) -> (i32, bool, bool) {
-        if self.ended || self.veil > 0.0 && player.x > END_X {
+        if self.ended || self.veil > 0.0 && player.x > self.end_x {
             return (1, false, false); // walking on into the dark
         }
         let launching = self.launch.is_some() && !self.kite_up;
         let opening = self.act == Act::Past && (self.t < INTRO || launching);
-        if self.act == Act::Cut || opening {
+        if self.act == Act::Cut || opening || self.watching_kite_go() {
             return (0, false, false);
         }
         match self.returning {
@@ -498,10 +567,13 @@ impl Chapter {
                 if player.state != State::Lying {
                     self.moved = true;
                 }
-                if player.x > self.slots[GAPS[1]].x - 40.0 {
+                if self.num == 1 && player.x > self.slots[GAPS[1]].x - 40.0 {
                     self.seen_last_brook = true;
                 }
             }
+        }
+        if self.num == 2 {
+            self.update_wood(dt, prev_x, player, world);
         }
 
         // ---- ground: the hilltop behind him, the brooks in front
@@ -547,7 +619,9 @@ impl Chapter {
             }
             None => {}
         }
-        if self.returning.is_none() && !airborne && self.ground(world, player.x) {
+        // to wade back to: the last place on a bank (never a stone out in the water,
+        // which might leave him nowhere to go)
+        if self.returning.is_none() && !airborne && world.water(player.x, feet_y(world, player.x)) <= 0.0 {
             self.last_dry = player.x;
         }
         if player.wade > 0.0 {
@@ -561,7 +635,11 @@ impl Chapter {
         self.handle_stones(dt, act, lie, player, world, flecks);
 
         // ---- the kite
-        self.update_kite(dt, player, world);
+        if self.num == 2 {
+            self.update_kite_wood(dt, player, world);
+        } else {
+            self.update_kite(dt, player, world);
+        }
 
         // ---- wind: a soft breeze, gusts, and the long wind that comes to someone lying still
         let near_pine = (player.x - self.pine_xy.0).abs() < 120.0;
@@ -588,13 +666,17 @@ impl Chapter {
         // ---- the opening and the ending
         if self.act == Act::Past {
             self.veil = (self.veil - dt / 3.0).max(0.0);
-        } else if player.x > END_X {
+        } else if player.x > self.end_x {
             self.veil = (self.veil + dt / 3.5).min(1.0);
             if self.veil >= 1.0 {
                 self.ended = true;
             }
         } else {
-            self.veil = (self.veil - dt / 2.5).max(0.0);
+            let fade_in = if self.num == 2 { 6.0 } else { 2.5 }; // the wood comes up slowly
+            self.veil = (self.veil - dt / fade_in).max(0.0);
+        }
+        if self.num == 2 {
+            player.platforms = self.platforms();
         }
     }
 
@@ -704,11 +786,15 @@ impl Chapter {
 
     /// Lying still, he remembers. Less of it comes back the further down he is.
     fn update_memory(&mut self, dt: f64, player: &Player, world: &World) {
-        let lying = player.state == State::Lying;
+        let lying = player.state == State::Lying && player.z < 1.0; // not up on a trunk
         self.lain = if lying { self.lain + dt } else { 0.0 };
         let remembering = self.lain > REMEMBER_AFTER;
         let here = self.echo(player.x);
-        let cap = if here == Echo::Bridge { memory_cap(player.x).max(BRIDGE_CAP) } else { memory_cap(player.x) };
+        let cap = match here {
+            _ if self.num == 2 => crate::wood::memory_cap(here),
+            Echo::Bridge => memory_cap(player.x).max(BRIDGE_CAP),
+            _ => memory_cap(player.x),
+        };
         let mut target = if remembering { cap } else { 0.0 };
         // somewhere else: what still lingers from the last place goes first
         let far = self.anchor.is_some_and(|a| a.echo != here || a.echo == Echo::Beside && (a.at - player.x).abs() > 12.0);
@@ -720,7 +806,11 @@ impl Chapter {
         } else if self.anchor.is_some() {
             self.leaving += dt;
         }
-        let watch = if self.anchor.is_some_and(|a| a.echo == Echo::Bridge) { WATCH_BRIDGE } else { WATCH };
+        let watch = match self.anchor.map(|a| a.echo) {
+            Some(Echo::Bridge) => WATCH_BRIDGE,
+            Some(Echo::Brook(_)) if self.num == 2 => crate::wood::WATCH_STONE,
+            _ => WATCH,
+        };
         let down = if lying && far {
             1.6
         } else if lying {
@@ -735,6 +825,7 @@ impl Chapter {
         if self.memory > 0.0 && self.anchor.is_none() {
             let (x, y) = match here {
                 Echo::Beside => (player.x - 4.0, player.y - BESIDE),
+                Echo::Brook(k) if self.num == 2 => (self.slots[k].x + 6.0, self.slots[k].y), // beside the stone
                 Echo::Brook(k) => (self.slots[k].x, self.slots[k].y),
                 Echo::Pine => {
                     let x = self.pine_xy.0 - 9.0;
@@ -777,11 +868,26 @@ impl Chapter {
                 pose = if self.leaving < 0.5 { Pose::Recline } else { Pose::Sit };
             }
         }
-        Some(GhostView { x: a.x, y: a.y, pose, right, wet: matches!(a.echo, Echo::Brook(_)) })
+        Some(GhostView { x: a.x, y: a.y, pose, right, wet: matches!(a.echo, Echo::Brook(_)), frame: None })
+    }
+
+    /// The other one as drawn this frame, and how much of them shows: a memory where he
+    /// lay, or (in the wood) beside him while he holds the kite.
+    pub fn ghost(&self, player: &Player) -> Option<(GhostView, u8)> {
+        if let Some(g) = self.ghost_view(player) {
+            return Some((g, self.ghost_level()));
+        }
+        if self.num == 2 {
+            return self.company_view(player);
+        }
+        None
     }
 
     /// A small wordless hint for what can be done right now, and where to show it.
     pub fn hint(&self, world: &World, player: &Player) -> Option<(Hint, f64, f64)> {
+        if self.num == 2 {
+            return self.hint_wood(world, player);
+        }
         let over = (player.x, player.y - 24.0); // above his head
         let up = matches!(player.state, State::Standing | State::Walking) && player.jump.is_none() && player.kneel == 0.0;
         let c = &self.companion;
@@ -876,6 +982,7 @@ impl Chapter {
     pub fn warmth(&self) -> f64 {
         match self.act {
             Act::Past | Act::Cut => 1.0,
+            Act::Present if self.num == 2 => (self.glow * 0.85).max(self.wood_warmth()),
             Act::Present => self.glow * 0.85,
         }
     }
@@ -890,6 +997,9 @@ impl Chapter {
 
     /// Where he remembers the other one, lying at x.
     pub fn echo(&self, x: f64) -> Echo {
+        if self.num == 2 {
+            return self.echo_wood(x);
+        }
         if let Some(&k) = GAPS.iter().find(|&&k| !self.slots[k].filled && (x - self.slots[k].x).abs() < 50.0) {
             Echo::Brook(k)
         } else if self.kite.state == KiteState::Caught && (x - self.pine_xy.0).abs() < 90.0 {
@@ -904,7 +1014,10 @@ impl Chapter {
     fn handle_stones(&mut self, dt: f64, act: bool, lie: bool, player: &mut Player, world: &World, flecks: &mut Flecks) {
         let on_ground = player.jump.is_none() && self.returning.is_none() && matches!(player.state, State::Standing | State::Walking);
         let dir = if player.facing_right { 1.0 } else { -1.0 };
-        if player.kneel == 0.0 && self.pending == Pending::None && on_ground {
+        let on_ground = on_ground && player.z < crate::wood::STONE_H + 1.0; // not up on a trunk
+        // the wood's own: the kite, or a stepping stone lifted out of the creek
+        let handled = self.num == 2 && act && player.kneel == 0.0 && self.pending == Pending::None && on_ground && self.wood_hands(player, world);
+        if !handled && player.kneel == 0.0 && self.pending == Pending::None && on_ground {
             let rest = lie && player.carrying;
             if act && player.carrying || rest {
                 // to rest, you have to put down what you carry
@@ -934,10 +1047,16 @@ impl Chapter {
                     self.stones[i].at = StoneAt::Held;
                     player.carrying = true;
                 }
+                Pending::PutDown if self.held_kite => self.drop_kite(player, world),
+                Pending::PickKite => self.take_kite(player),
+                Pending::Lift(k) => self.lift_slot(k, player, world),
                 Pending::PutDown => {
                     let i = self.stones.iter().position(|s| s.at == StoneAt::Held).unwrap();
                     let (fx, fy) = (player.x + dir * 4.0, player.y);
-                    let (to, tx, ty) = if !self.dry(world, player.x + dir * 5.0) {
+                    let snug = if self.num == 2 { self.against_log(player.x, dir) } else { None };
+                    let (to, tx, ty) = if let Some(sx) = snug {
+                        (Target::Ground, sx, feet_y(world, sx) + 1.0) // set against the trunk, to step up on
+                    } else if !self.dry(world, player.x + dir * 5.0) {
                         // at the water's edge: into the gap if there is one, else down on the bank
                         match self.slots.iter().position(|s| !s.filled && (s.x - player.x) * dir > 0.0 && (s.x - player.x).abs() < 26.0) {
                             Some(k) => (Target::Slot(k), self.slots[k].x, self.slots[k].y + 1.0),
@@ -955,7 +1074,9 @@ impl Chapter {
         }
         if self.lie_after && player.kneel == 0.0 && self.pending == Pending::None {
             self.lie_after = false;
-            player.lie_down(); // the stone set down beside him, he lies down
+            if self.can_lie(world, player) {
+                player.lie_down(); // the stone set down beside him, he lies down
+            }
         }
         // stones in the air
         for s in &mut self.stones {
@@ -1057,7 +1178,7 @@ impl Chapter {
                 // it tugs at the branches as the wind rises
                 k.z = PINE_KITE_Z + (t * 9.0).sin() * self.gust * 1.2;
             }
-            KiteState::Away => {}
+            _ => {}
         }
     }
 
@@ -1102,7 +1223,7 @@ mod tests {
     fn layout() {
         let world = World::shaped(SEED, shape(SEED));
         let player = start_player(&world);
-        let ch = Chapter::new(&world, &player);
+        let ch = Chapter::new(1, &world, &player);
         let (b1, _) = crossing(&world, STREAM_X);
         let (ba, bb) = ch.bridge;
         let (c1, c2) = crossing(&world, BROOK2_X);

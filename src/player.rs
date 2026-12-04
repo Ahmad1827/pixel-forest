@@ -27,6 +27,10 @@ pub const CARRY_SPEED: f64 = 0.6; // carrying a stone: slower,
 pub const CARRY_ACCEL: f64 = 0.7; // heavier to get going, and no jumping at all
 /// Seconds from take-off to landing.
 pub const AIR_TIME: f64 = 2.0 * JUMP_V / GRAVITY;
+/// How high a jump lifts his feet.
+pub const JUMP_H: f64 = JUMP_V * JUMP_V / (2.0 * GRAVITY);
+/// A ledge this low he just steps up onto; anything higher stops him.
+pub const STEP_UP: f64 = 3.5;
 pub const KNEEL_TIME: f64 = 0.34; // crouching down to pick something up or put it down
 
 const LIE_SEQ: [Pose; 5] = [Pose::Stand, Pose::Crouch, Pose::Sit, Pose::Recline, Pose::Lie];
@@ -91,6 +95,10 @@ pub struct Player {
     /// standing still a while, he sits and lies down by himself (the other one does;
     /// the boy only lies down when asked to)
     pub auto_rest: bool,
+    /// what he carries is the kite (held against him), not a stone
+    pub hug_kite: bool,
+    /// (from x, to x, height): things he can stand on (a stone, a fallen trunk)
+    pub platforms: Vec<(f64, f64, f64)>,
     want: i32,
 }
 
@@ -120,6 +128,8 @@ impl Player {
             guided: false,
             pace: 1.0,
             auto_rest: true,
+            platforms: Vec::new(),
+            hug_kite: false,
             want: 0,
         }
     }
@@ -221,9 +231,29 @@ impl Player {
         self.vx += (-rate * dt).max((rate * dt).min(dv)); // like max(-r, min(r, dv)): never panics
         self.update_jump(dt);
         let prev = self.dist;
+        let old_x = self.x;
         self.x += self.vx * dt;
         self.dist += self.vx.abs() * dt;
         self.y = world.path_y(self.x) + FOOT_Y;
+        // what he stands on: up a small step by himself, stopped by anything higher,
+        // and off an edge he drops
+        let mut f = self.floor_at(self.x);
+        let guided_air = self.guided && self.jump == Some(Jump::Air);
+        if f - self.z > STEP_UP && !guided_air {
+            self.x = old_x;
+            self.vx = 0.0;
+            self.y = world.path_y(self.x) + FOOT_Y;
+            f = self.floor_at(self.x);
+        }
+        if self.jump.is_none() {
+            if self.z > f + 0.5 {
+                self.jump = Some(Jump::Air);
+                self.jump_t = 0.0;
+                self.vz = 0.0;
+            } else if self.z < f && f - self.z <= STEP_UP {
+                self.z = f;
+            }
+        }
 
         // footsteps: a foot plants at walk frames 0 and 4
         if self.vx.abs() > 4.0 && self.jump.is_none() {
@@ -263,9 +293,10 @@ impl Player {
             Jump::Air => {
                 self.vz += GRAVITY * dt;
                 self.z -= self.vz * dt;
-                if self.z <= 0.0 {
+                let floor = self.floor_at(self.x);
+                if self.z <= floor && self.vz > 0.0 {
                     self.events.push(Event { kind: EventKind::Land, x: self.x, y: self.y, v: self.vz.abs() });
-                    self.z = 0.0;
+                    self.z = floor;
                     self.vz = 0.0;
                     self.jump = Some(Jump::Land);
                     self.jump_t = 0.0;
@@ -289,6 +320,16 @@ impl Player {
         }
     }
 
+    /// The way he is being steered this frame (-1, 0, 1).
+    pub fn want_dir(&self) -> i32 {
+        self.want
+    }
+
+    /// The height of what he would stand on at x (0: the ground).
+    pub fn floor_at(&self, x: f64) -> f64 {
+        self.platforms.iter().filter(|p| x >= p.0 && x <= p.1).map(|p| p.2).fold(0.0, f64::max)
+    }
+
     // ------------------------------------------------------------ drawing
     pub fn lying_down(&self) -> bool {
         matches!(self.state, State::Lying | State::Settling | State::Rising) && self.seq_i >= 3
@@ -301,6 +342,12 @@ impl Player {
         }
         if self.reach > 0.0 {
             return (Pose::Reach, (self.t / 0.22) as usize % 2);
+        }
+        if self.carrying && self.hug_kite {
+            return match self.state {
+                State::Walking => (Pose::HoldWalk, (self.dist / STRIDE_PX) as usize % 8),
+                _ => (Pose::HoldStand, (self.t / 0.9) as usize % 2),
+            };
         }
         if self.carrying {
             return match self.state {
