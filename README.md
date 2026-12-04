@@ -32,17 +32,21 @@ don't go at once: they turn and watch him walk away, and only then fade. Then th
 the dark forest and the picture fades.
 
 There are no words, but small pictures over his head show what can be done when it's new: arrows to
-walk (or which way), an hourglass to stand still and wait, the E key by a stone or at the water, the
+walk (or which way), the C key to lie down, the E key by a stone or at the water, the
 jump key at the stepping stones.
 
 Everything you hear is made in code at start-up (`src/sound.rs`): wind in the grass and pines that
 rises with the gusts, the brook as you come near it, birds in the open meadow, footsteps, splashes and
 stones, and a slow piece of music that plays in the past and comes back only while he remembers.
 
-Run: `cargo run --release -- [seed]` (the release binary is `target/release/pixel-forest`).
-Controls: A/D or arrows walk, Space/W/Up jump, E/S/Down pick up or put down, F11 fullscreen,
+Run: `cargo run --release -- [seed]` (the release binary is `target/release/pixel-forest`). For
+Windows, with real fullscreen and sound when the code lives in WSL: `cargo build --release --target
+x86_64-pc-windows-gnu`, then run `target/x86_64-pc-windows-gnu/release/pixel-forest.exe`.
+Controls: A/D or arrows walk, Space/W/Up jump, E/S/Down pick up or put down, C lie down / get up,
+F11 fullscreen,
 F12 screenshot (shots/), M mute, Esc quit. After the chapter fades out, any key starts it again.
-Stand still and he sits, leans back and lies down in the grass; press a direction and he gets up.
+Press C and he sits, leans back and lies down in the grass (he never does it by himself); press C
+again or a direction and he gets up. Holding a stone, C sets it down beside him first.
 He accelerates and slows down, walks a little faster downhill, kicks up grass at each step,
 pushes the grass tufts aside, and casts a soft shadow. Carrying a stone he walks slower and can't
 jump; to lie down he puts it down first. Falling into the brook just means wading back out.
@@ -50,7 +54,9 @@ jump; to lie down he puts it down first. Falling into the brook just means wadin
 `PF_SCALE=n` sets the starting window size (480x270 times n, default 2). `PF_FPS=1` prints frame times.
 
 Internal resolution 480x270 (exactly 4x on 1080p, 8x on 4K), scaled up with hard pixels (integer nearest-neighbour, in physical
-pixels so it stays exact on high-DPI screens). Lighting is palette-strict: it moves each pixel along
+pixels so it stays exact on high-DPI screens). When the window is a little smaller than the next
+whole step (a maximized window, a 768p TV), it takes that step and trims a sliver off the edges
+instead of leaving wide borders. Lighting is palette-strict: it moves each pixel along
 its colour ramp (`palette::RAMP`) with Bayer dithering.
 
 ## Code
