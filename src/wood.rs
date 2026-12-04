@@ -32,43 +32,48 @@
 //! The pace is slow, and nothing is timed tightly: the puzzles are in what to do, and in
 //! what order.
 
-use crate::chapter::{feet_y, Act, Chapter, Echo, GhostView, Hint, Kite, KiteState, Pending, Slot, Stone, StoneAt, BESIDE};
+use crate::chapter::{feet_y, Act, Chapter, Echo, GhostView, Hint, Kite, KiteState, Pending, Slot, Stone, StoneAt};
 use crate::player::{Jump, Player, State, GRAVITY, JUMP_H, KNEEL_TIME, SPEED};
 use crate::sprites::{Pose, GHOST_LEVELS};
 use crate::world::{smoothstep, Shape, Stream, World};
 
-/// The wood is its own world.
-pub const SEED: i64 = 11;
+/// The wood lies in the same world as the meadow, straight on from it: everything in
+/// it is placed from here (where he comes in, the meadow closed behind him).
+pub const AT: f64 = crate::chapter::END_X + crate::chapter::WALK_ON + 20.0;
+/// How far back toward the meadow he will go once he is in the wood.
+const BACK: f64 = 260.0;
+/// He walks more slowly under the trees.
+pub const PACE: f64 = 0.82;
 /// A stone on the ground is a step this high.
 pub const STONE_H: f64 = 3.0;
 /// The creek: two of its four stepping stones are missing (the first and the third).
-pub const CREEK_X: f64 = 360.0;
+pub const CREEK_X: f64 = AT + 360.0;
 const CREEK_HALF: f64 = 45.0;
 const CREEK_AT: [f64; 4] = [0.14, 0.38, 0.62, 0.86];
 pub const CREEK_GAPS: [usize; 2] = [0, 2];
 /// The fallen trunk lying along the path: (from, to, height). Too high to jump from
 /// the ground (JUMP_H is a little over 18), not from a stone.
-pub const TRUNK: (f64, f64, f64) = (560.0, 612.0, 20.0);
+pub const TRUNK: (f64, f64, f64) = (AT + 560.0, AT + 612.0, 20.0);
 /// Where the kite's string hangs down over the trunk, and how low it reaches.
-pub const HANG_X: f64 = 596.0;
+pub const HANG_X: f64 = AT + 596.0;
 const HANG_LOW: f64 = 44.0;
 const KITE_Z: f64 = 66.0;
 /// He reaches this far above his feet.
 const REACH: f64 = 15.0;
 /// The stretch with no light but the kite's.
-pub const DARK: (f64, f64) = (700.0, 1010.0);
+pub const DARK: (f64, f64) = (AT + 700.0, AT + 1010.0);
 /// In the dark, a stream to jump, and before it a gap in the trees where the wind
 /// comes through: from here to a little past the stream it blows.
-pub const STREAM_X: f64 = 862.0;
+pub const STREAM_X: f64 = AT + 862.0;
 const STREAM_HALF: f64 = 10.0;
-pub const WINDY: (f64, f64) = (790.0, 900.0);
+pub const WINDY: (f64, f64) = (AT + 790.0, AT + 900.0);
 /// The ravine at the far side: narrow enough to jump.
-pub const RAVINE_X: f64 = 1090.0;
+pub const RAVINE_X: f64 = AT + 1090.0;
 const RAVINE_HALF: f64 = 10.0;
-pub const END_X: f64 = 1220.0;
-const CLOSE_AT: f64 = 1340.0;
+pub const END_X: f64 = AT + 1220.0;
+const CLOSE_AT: f64 = AT + 1340.0;
 /// Light comes down here: (x, half width).
-const SHAFTS: [(f64, f64); 5] = [(20.0, 70.0), (360.0, 80.0), (590.0, 56.0), (1092.0, 50.0), (1215.0, 60.0)];
+const SHAFTS: [(f64, f64); 5] = [(AT + 20.0, 70.0), (AT + 360.0, 80.0), (AT + 590.0, 56.0), (AT + 1092.0, 50.0), (AT + 1215.0, 60.0)];
 /// The light around the kite, in world pixels.
 pub const KITE_LIGHT: f64 = 60.0;
 /// A remembered stepping stone lasts this long after he gets up, then fades.
@@ -87,6 +92,11 @@ pub struct Log {
     pub x1: f64,
     pub h: f64,
 }
+
+/// How far behind him the other one walks, and how far up the path from him (the path
+/// under the trees is narrow: any further up and they walk among the trunks).
+const COMP_GAP: f64 = 10.0;
+const COMP_UP: f64 = 1.5;
 
 /// The wood's own state.
 pub struct Wood {
@@ -107,40 +117,41 @@ pub struct Wood {
     comp_walking: bool,
     comp_right: bool,
     comp_dist: f64,
+    /// which side of him they keep (-1 behind a walker going right), and how long he has
+    /// been walking the other way (they only change sides once he really has turned)
+    comp_side: f64,
+    comp_turn: f64,
     /// seconds since he landed on the far side of the ravine without the kite
     pub release: Option<f64>,
 }
 
-pub fn shape(seed: i64) -> Shape {
+/// Add the wood to the meadow's shape, on past where the meadow closes.
+pub fn extend(shape: &mut Shape, seed: i64) {
     let plain = World::new(seed);
     let stream = |x: f64, half: f64| Stream { x0: x, y0: feet_y(&plain, x), half, lean: 0.3 };
     let mid = (TRUNK.0 + TRUNK.1) / 2.0;
-    Shape {
-        open_from: 0.0,
-        close_at: CLOSE_AT,
-        streams: vec![stream(CREEK_X, CREEK_HALF), stream(STREAM_X, STREAM_HALF), stream(RAVINE_X, RAVINE_HALF)],
-        // the dead tree, room on the path for the trunk, and no trees in front (lower
-        // down) whose crowns would hide the trunk or the ravine
-        clear: vec![
-            (HANG_X - 4.0, plain.path_y(HANG_X) - 12.0, 18.0),
-            (mid, plain.path_y(mid), 34.0),
-            (mid, plain.path_y(mid) + 40.0, 40.0),
-            (RAVINE_X, plain.path_y(RAVINE_X) + 36.0, 34.0),
-            // the gap in the trees where the wind gets in
-            ((WINDY.0 + STREAM_X) / 2.0, plain.path_y(820.0) - 30.0, 34.0),
-        ],
-        wood: true,
-        shafts: SHAFTS.to_vec(),
-        dark: Some(DARK),
-        ..Default::default()
-    }
+    shape.wood_from = Some(AT);
+    shape.wood_to = CLOSE_AT;
+    shape.streams.extend([stream(CREEK_X, CREEK_HALF), stream(STREAM_X, STREAM_HALF), stream(RAVINE_X, RAVINE_HALF)]);
+    // the dead tree, room on the path for the trunk, and no trees in front (lower
+    // down) whose crowns would hide the trunk or the ravine
+    shape.clear.extend([
+        (HANG_X - 4.0, plain.path_y(HANG_X) - 12.0, 18.0),
+        (mid, plain.path_y(mid), 34.0),
+        (mid, plain.path_y(mid) + 40.0, 40.0),
+        (RAVINE_X, plain.path_y(RAVINE_X) + 36.0, 34.0),
+        // the gap in the trees where the wind gets in
+        ((WINDY.0 + STREAM_X) / 2.0, plain.path_y(AT + 820.0) - 30.0, 34.0),
+    ]);
+    shape.shafts = SHAFTS.to_vec();
+    shape.dark = Some(DARK);
 }
 
 /// He comes in from the meadow, standing at the edge of the trees.
 pub fn start_player(world: &World) -> Player {
-    let mut p = Player::standing(-20.0, world);
+    let mut p = Player::standing(AT - 20.0, world);
     p.auto_rest = false;
-    p.pace = 0.82; // a slower walk under the trees
+    p.pace = PACE;
     p
 }
 
@@ -172,7 +183,7 @@ pub fn begin(world: &World, player: &Player) -> Chapter {
     let sy = feet_y(world, sx) + 1.0;
     ch.stones = vec![Stone { x: sx, y: sy, z: 0.0, at: StoneAt::Ground, home: (sx, sy) }];
     // the kite, on the wind, far ahead over the trees
-    ch.kite = Kite { x: 60.0, y: world.path_y(60.0) - 12.0, z: 64.0, state: KiteState::Flying, leg: 3, flutter: 0.0 };
+    ch.kite = Kite { x: AT + 60.0, y: world.path_y(AT + 60.0) - 12.0, z: 64.0, state: KiteState::Flying, leg: 3, flutter: 0.0 };
     ch.last_dry = player.x;
     ch.wood = Some(Wood {
         dark: DARK,
@@ -188,6 +199,8 @@ pub fn begin(world: &World, player: &Player) -> Chapter {
         comp_walking: false,
         comp_right: true,
         comp_dist: 0.0,
+        comp_side: -1.0,
+        comp_turn: 0.0,
         release: None,
     });
     ch
@@ -274,20 +287,21 @@ impl Chapter {
             Some(t) => w.company * (0.55 + 0.45 * smoothstep(0.3, 2.5, t)),
             None => w.company * 0.55,
         };
-        let level = (strength * GHOST_LEVELS as f64).ceil().clamp(1.0, GHOST_LEVELS as f64) as u8;
+        // whole and see-through: a dithered figure on the move breaks up into stripes
+        let alpha = Some(strength.min(1.0));
         let toward = player.x >= w.comp_x;
         let (pose, frame, right) = if w.release.is_some_and(|t| t < RISE_AT) || w.release.is_none() && self.left_at_ravine() {
             (Pose::Crouch, None, true) // kneeling by the kite
         } else if w.release.is_some() {
             (Pose::Stand, None, toward) // standing with it, looking at him
         } else if w.comp_walking {
-            (Pose::Walk, Some((w.comp_dist / 3.4) as usize), w.comp_right)
+            (Pose::Walk, Some((w.comp_dist / crate::player::STRIDE_PX) as usize), w.comp_right)
         } else if self.kite.state == KiteState::Held {
             (Pose::Stand, None, self.kite.x >= w.comp_x) // watching it fly
         } else {
             (Pose::Stand, None, toward)
         };
-        Some((GhostView { x: w.comp_x, y: w.comp_y, pose, right, wet: false, frame }, level))
+        Some((GhostView { x: w.comp_x, y: w.comp_y, pose, right, wet: false, frame, alpha }, GHOST_LEVELS))
     }
 
     /// The wood each frame, after he has moved: the dark, the wind in the gap, the kite
@@ -353,17 +367,43 @@ impl Chapter {
         };
         let rate = if target > w.company { 0.35 } else { 0.6 };
         w.company += (target - w.company).clamp(-rate * dt, rate * dt);
-        if w.company <= 0.0 {
-            w.comp_x = player.x - 8.0;
-        }
         if w.release.is_none() {
-            // a step behind him, a little uphill, at his pace; or by the kite he left
-            let dir = if player.facing_right { 1.0 } else { -1.0 };
-            let to = if left { kite.0 - 5.0 } else { player.x - dir * 8.0 };
+            // a step behind him at his pace, or by the kite he left. They keep their side
+            // until he has walked the other way for a while, and walk at a steady speed
+            // (easing in and out) rather than in hops.
+            let walking = player.state == State::Walking && player.x != prev_x;
+            let going = if walking {
+                (player.x - prev_x).signum()
+            } else {
+                -w.comp_side
+            };
+            if going == w.comp_side {
+                w.comp_turn += dt;
+                if w.comp_turn > 0.7 {
+                    w.comp_side = -going;
+                    w.comp_turn = 0.0;
+                }
+            } else {
+                w.comp_turn = 0.0;
+            }
+            if w.company <= 0.0 {
+                w.comp_x = player.x + w.comp_side * COMP_GAP;
+            }
+            let to = if left {
+                kite.0 - 5.0
+            } else {
+                player.x + w.comp_side * COMP_GAP
+            };
             let d = to - w.comp_x;
-            let step = d.signum() * (SPEED * 0.9 * dt).min(d.abs());
-            w.comp_walking = d.abs() > 1.5;
+            // start when they fall behind, stop only once they are there
+            if d.abs() > 3.0 {
+                w.comp_walking = true;
+            } else if d.abs() < 0.3 {
+                w.comp_walking = false;
+            }
             if w.comp_walking {
+                let v = (d.abs() * 3.0).clamp(SPEED * 0.45, SPEED * 1.1);
+                let step = d.signum() * (v * dt).min(d.abs());
                 w.comp_x += step;
                 w.comp_dist += step.abs();
                 w.comp_right = d > 0.0;
@@ -371,7 +411,12 @@ impl Chapter {
         } else {
             w.comp_walking = false;
         }
-        w.comp_y = feet_y(world, w.comp_x) - BESIDE;
+        w.comp_y = feet_y(world, w.comp_x) - COMP_UP;
+
+        // ---- the meadow is behind him now: he does not go back out of the trees
+        if player.x < AT - BACK && player.x < prev_x {
+            player.x = prev_x.max(AT - BACK);
+        }
 
         // ---- he will not walk into the dark: only as far as the kite's light reaches
         let (d0, d1) = w.dark;
@@ -639,7 +684,7 @@ mod tests {
     /// needs the trunk, and the stream in the dark and the ravine need only a jump.
     #[test]
     fn layout() {
-        let world = World::shaped(SEED, shape(SEED));
+        let world = World::shaped(crate::chapter::SEED, crate::chapter::whole_shape(crate::chapter::SEED));
         let player = start_player(&world);
         let mut ch = Chapter::new(2, &world, &player);
         let (xa, xb) = ch.w().creek;
