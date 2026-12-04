@@ -21,8 +21,8 @@ fn main() {
     let (mut total, mut worst) = (0.0f64, 0.0f64);
     while !game.chapter.ended && game.t < 240.0 {
         game.t += dt;
-        let (dx, jump, act) = pilot.input(&game);
-        game.step(dt, dx, jump, act);
+        let (dx, jump, act, lie) = pilot.input(&game);
+        game.step(dt, dx, jump, act, lie);
         frames += 1;
         if bench {
             let t0 = std::time::Instant::now();

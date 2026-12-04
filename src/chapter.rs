@@ -1,8 +1,8 @@
 //! Chapter 1, the Meadow: what is behind him.
 //!
 //! It opens in the past, late and golden: on the hilltop he flies the red kite, and
-//! someone taller stays near him. Who they are is never said. Stand still and they
-//! lie down in the grass together. The picture goes dark.
+//! someone taller stays near him. Who they are is never said. When they lie back in
+//! the grass, he lies down beside them. The picture goes dark.
 //!
 //! It comes back cooler. He lies on the same hilltop alone, holding a short end of
 //! broken string; the kite, faded and torn, is far off downhill on the wind.
@@ -31,7 +31,7 @@
 
 use crate::fx::Flecks;
 use crate::palette::{self as P, Rgb};
-use crate::player::{EventKind, Jump, Player, State, AIR_TIME, FOOT_Y, KNEEL_TIME, SETTLE_AFTER};
+use crate::player::{EventKind, Jump, Player, State, AIR_TIME, FOOT_Y, KNEEL_TIME};
 use crate::world::{smoothstep, Shape, Stream, Tree, World};
 
 pub const SEED: i64 = 7;
@@ -116,6 +116,7 @@ const BRIDGE_CAP: f64 = 0.7;
 pub fn start_player(world: &World) -> Player {
     let mut p = Player::standing(PAST_START, world);
     p.facing_right = false;
+    p.auto_rest = false; // he lies down only when you press C
     p
 }
 
@@ -229,8 +230,8 @@ pub enum Hint {
     Walk,
     /// one arrow: this way
     Toward(i32),
-    /// an hourglass: stand still, wait, lie down
-    Wait,
+    /// the rest key (C): lie down
+    Rest,
     /// the pick up / put down key
     Act,
     /// the jump key
@@ -321,6 +322,8 @@ pub struct Chapter {
     /// how long he has lain still under the pine
     pub still: f64,
     pending: Pending,
+    /// he set down the stone to lie down: lie down once it is down
+    lie_after: bool,
     returning: Option<f64>, // walking back out of the water to this x
     last_dry: f64,
     /// 0 clear .. 1 black: the opening fade-in and the closing fade-out
@@ -386,6 +389,7 @@ impl Chapter {
             gust_peak: 0.0,
             still: 0.0,
             pending: Pending::None,
+            lie_after: false,
             returning: None,
             last_dry: player.x,
             veil: 1.0,
@@ -453,23 +457,26 @@ impl Chapter {
     }
 
     /// Filter the player's input: while he wades back out of the water, he does that.
-    pub fn input(&mut self, player: &Player, dx: i32, jump: bool) -> (i32, bool) {
+    /// `lie` is the rest key: lie down, or get up again.
+    pub fn input(&mut self, player: &Player, dx: i32, jump: bool, lie: bool) -> (i32, bool, bool) {
         if self.ended || self.veil > 0.0 && player.x > END_X {
-            return (1, false); // walking on into the dark
+            return (1, false, false); // walking on into the dark
         }
         let launching = self.launch.is_some() && !self.kite_up;
         let opening = self.act == Act::Past && (self.t < INTRO || launching);
         if self.act == Act::Cut || opening {
-            return (0, false);
+            return (0, false, false);
         }
         match self.returning {
-            Some(x) => (if x > player.x { 1 } else { -1 }, false),
-            None => (dx, jump),
+            Some(x) => (if x > player.x { 1 } else { -1 }, false, false),
+            None => (dx, jump, lie),
         }
     }
 
     /// Everything the chapter does after the walker has moved this frame.
-    pub fn update(&mut self, dt: f64, act: bool, prev_x: f64, player: &mut Player, world: &World, flecks: &mut Flecks) {
+    /// `keys` are this frame's (pick up / put down, lie down) presses.
+    pub fn update(&mut self, dt: f64, keys: (bool, bool), prev_x: f64, player: &mut Player, world: &World, flecks: &mut Flecks) {
+        let (act, lie) = keys;
         self.t += dt;
         let t = self.t;
         self.sounds.clear();
@@ -551,7 +558,7 @@ impl Chapter {
         }
 
         // ---- picking up and putting down
-        self.handle_stones(dt, act, player, world, flecks);
+        self.handle_stones(dt, act, lie, player, world, flecks);
 
         // ---- the kite
         self.update_kite(dt, player, world);
@@ -682,6 +689,7 @@ impl Chapter {
     /// Afterwards: alone on the same hilltop, the kite far off on the wind.
     fn begin_present(&mut self, player: &mut Player, world: &World) {
         *player = Player::new(0.0, world);
+        player.auto_rest = false;
         self.act = Act::Present;
         self.veil = 1.0;
         self.last_dry = player.x;
@@ -799,7 +807,7 @@ impl Chapter {
                         return Some((Hint::Toward(if c.x > player.x { 1 } else { -1 }), over.0, over.1 - 8.0));
                     }
                     if !far && up {
-                        return Some((Hint::Wait, over.0, over.1 - 8.0)); // stand still and he lies down too
+                        return Some((Hint::Rest, over.0, over.1 - 8.0)); // lie down beside them
                     }
                 }
                 None
@@ -827,7 +835,7 @@ impl Chapter {
                         return Some((Hint::Act, over.0, over.1));
                     }
                     if at_bridge && !bridge_up && player.idle > 0.6 {
-                        return Some((Hint::Wait, over.0, over.1)); // set it down, and rest by it
+                        return Some((Hint::Rest, over.0, over.1)); // set it down, and rest by it
                     }
                     return None;
                 }
@@ -850,10 +858,10 @@ impl Chapter {
                     return Some((Hint::Jump, over.0, over.1));
                 }
                 if self.kite.state == KiteState::Caught && (x - self.pine_xy.0).abs() < 70.0 && up && player.idle > 0.8 {
-                    return Some((Hint::Wait, over.0, over.1)); // stay still: lie down
+                    return Some((Hint::Rest, over.0, over.1)); // lie down, and keep still
                 }
                 if at_bridge && !bridge_up && up && player.idle > 0.8 && self.returning.is_none() {
-                    return Some((Hint::Wait, over.0, over.1)); // lie down here, and remember
+                    return Some((Hint::Rest, over.0, over.1)); // lie down here, and remember
                 }
                 let last = &self.slots[GAPS[1]];
                 if !last.filled && edge && (x - last.x).abs() < 30.0 && player.idle > 1.2 {
@@ -893,13 +901,14 @@ impl Chapter {
         }
     }
 
-    fn handle_stones(&mut self, dt: f64, act: bool, player: &mut Player, world: &World, flecks: &mut Flecks) {
+    fn handle_stones(&mut self, dt: f64, act: bool, lie: bool, player: &mut Player, world: &World, flecks: &mut Flecks) {
         let on_ground = player.jump.is_none() && self.returning.is_none() && matches!(player.state, State::Standing | State::Walking);
         let dir = if player.facing_right { 1.0 } else { -1.0 };
         if player.kneel == 0.0 && self.pending == Pending::None && on_ground {
-            let rest = player.carrying && player.state == State::Standing && player.idle > SETTLE_AFTER;
+            let rest = lie && player.carrying;
             if act && player.carrying || rest {
                 // to rest, you have to put down what you carry
+                self.lie_after = rest;
                 self.pending = Pending::PutDown;
                 player.kneel = KNEEL_TIME;
                 player.vx = 0.0;
@@ -943,6 +952,10 @@ impl Chapter {
                 Pending::None => {}
             }
             self.pending = Pending::None;
+        }
+        if self.lie_after && player.kneel == 0.0 && self.pending == Pending::None {
+            self.lie_after = false;
+            player.lie_down(); // the stone set down beside him, he lies down
         }
         // stones in the air
         for s in &mut self.stones {
@@ -1099,5 +1112,21 @@ mod tests {
         assert!(bb - ba > HOP_REACH + 10.0, "the deep stream must be too wide to jump");
         assert!(bb + 40.0 < ch.slots[GAPS[1]].x - 50.0, "bridge and last brook memories overlap");
         assert!(c2 < END_X - 40.0);
+    }
+
+    /// Left alone he stays on his feet; only the rest key lays him down.
+    #[test]
+    fn lies_down_only_when_asked() {
+        let world = World::shaped(SEED, shape(SEED));
+        let mut p = start_player(&world);
+        for _ in 0..600 {
+            p.update(1.0 / 60.0, 0, &world, false);
+        }
+        assert_eq!(p.state, State::Standing);
+        p.lie_down();
+        for _ in 0..120 {
+            p.update(1.0 / 60.0, 0, &world, false);
+        }
+        assert_eq!(p.state, State::Lying);
     }
 }
