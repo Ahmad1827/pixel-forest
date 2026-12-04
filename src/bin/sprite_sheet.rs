@@ -48,9 +48,8 @@ fn main() {
             y += h * 4 + 6;
         }
     }
-    // the chapter's things: stones, the cairn as it grows, the kite
+    // the chapter's things: stones, the kite
     let mut props = vec![sprites::rock(5, 3), sprites::stepping_stone()];
-    props.extend((0..=sprites::CAIRN_MAX).map(sprites::cairn));
     props.extend((-1..=1).map(|t| sprites::kite(t, false)));
     props.extend((-1..=1).map(|t| sprites::kite(t, true)));
     props.extend([sprites::kite_flat(), sprites::kite_shadow()]);

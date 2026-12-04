@@ -8,7 +8,7 @@
 
 use std::f64::consts::TAU;
 
-use crate::chapter::{Act, STREAM_X};
+use crate::chapter::Act;
 use crate::render::Game;
 use crate::world::smoothstep;
 
@@ -25,7 +25,7 @@ pub enum Sfx {
     Wade,
     /// something falling into the brook
     Splash,
-    /// a stone set down on stone (cairn, stepping stone) or in the grass
+    /// a stone set down in a brook or in the grass
     Stone,
     /// a bird somewhere in the meadow (variant 0..3)
     Bird(u8),
@@ -329,7 +329,9 @@ impl Mix {
 
         let day = g.world.daylight(p.x);
         ease(&mut self.wind, (0.18 + 0.7 * ch.gust) * (0.4 + 0.6 * seen), 3.0);
-        let near_brook = 1.0 - smoothstep(30.0, 300.0, (p.x - STREAM_X).abs());
+        let streams = g.world.shape.as_ref().map(|s| s.streams.as_slice()).unwrap_or_default();
+        let nearest = streams.iter().map(|st| (p.x - st.x0).abs()).fold(f64::INFINITY, f64::min);
+        let near_brook = 1.0 - smoothstep(30.0, 300.0, nearest);
         ease(&mut self.brook, near_brook * 0.75 * seen, 2.0);
         let music = match ch.act {
             Act::Past => 0.65 * seen,

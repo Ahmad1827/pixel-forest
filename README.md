@@ -9,25 +9,27 @@ only walks left/right (right is downhill, left uphill). The game is a descent: t
 goes, the more he has to let go of.
 
 **Chapter 1, the Meadow (wanting).** It opens in the past, in warm late light: he flies a red kite
-with a taller figure who is never explained. The picture comes up slowly; then they stroll up the
-meadow together, the other one leading with the kite under their arm and waiting whenever he falls
-behind. On the hilltop they turn to him, lift the kite over their head, hand him the string, and when
-the wind comes they let it go and it climbs; he flies it. After a while the other one sits down in the grass and lies back, and waits; lie down beside
-them. The picture goes dark, and he wakes alone on the same hilltop, a broken end of string
-in his hand, the kite far off downhill. Following it: a brook with one stepping stone missing (carry a
-stone there and let it go), the lone pine the kite gets caught in (no jump reaches it; only lying still
-brings the wind that frees it, and the wind takes it on into the wood), and a cairn where a stone can
-be added and nothing happens.
+with a taller figure who is never explained. They stroll up the meadow together, the other one leading
+with the kite under their arm; on the hilltop they hand him the string and let the kite go. After a
+while the other one lies back in the grass; lie down beside them. The picture goes dark, and he wakes
+alone on the same hilltop, a broken end of string in his hand, the kite far off downhill. Following it:
+
+- a brook with one stepping stone missing: carry a stone to it and let it go;
+- the lone pine the kite gets caught in: no jump reaches it; only lying still brings the wind that
+  frees it, and the wind takes it on downhill;
+- a deep stream where a footbridge used to be. Only the posts are left, and it is too wide to jump.
+  Lie down by it and he remembers the bridge whole, with the other one standing on it. When he gets
+  up they stay and watch him, and the bridge lasts as long as they do: cross before it fades, or it
+  goes from under him;
+- a last brook with a stepping stone missing and no stone on that side. The only one lies back by
+  the bridge posts. He can't lie down with it in his arms, so he sets it down, remembers the bridge,
+  gets up, takes the stone up again and carries it over, slowly, while the bridge lasts.
 
 Lying still anywhere, he remembers: the light warms and the other one is there again, wherever that
-place keeps them: beside him in the grass, standing in the brook where the stone is missing, under the
-pine looking up, kneeling at the cairn. The further downhill, the fainter it gets. When he gets up,
-they don't go at once: they turn and watch him walk away, and only then fade.
-
-At the edge of the wood he stops once and looks back up the hill. Lie down there and it all comes back
-one last time, as clearly as on the hilltop: the other one sits up, looks at him a while, lies back down
-and is gone while he is still lying there. After that, lying still brings nothing back. Then the meadow
-closes into the dark forest and the picture fades.
+place keeps them: beside him in the grass, standing in a brook where a stone is missing, under the
+pine looking up, on the bridge. The further downhill, the fainter it gets. When he gets up, they
+don't go at once: they turn and watch him walk away, and only then fade. Then the meadow closes into
+the dark forest and the picture fades.
 
 There are no words, but small pictures over his head show what can be done when it's new: arrows to
 walk (or which way), an hourglass to stand still and wait, the E key by a stone or at the water, the
@@ -55,7 +57,8 @@ its colour ramp (`palette::RAMP`) with Bayer dithering.
 
 - `src/world.rs` – deterministic world: meadow path, sunlit groves, tree placement in chunks, camera;
   a `Shape` makes it a chapter (where the meadow opens and closes, brooks, hand-placed trees).
-- `src/chapter.rs` – Chapter 1: its layout, the kite, stones and stepping stones, wind, the fades.
+- `src/chapter.rs` – Chapter 1: its layout, the kite, stones and stepping stones, the remembered
+  bridge, wind, the fades.
 - `src/demo.rs` – an autopilot that plays the chapter (PF_DEMO and `chapter_run`).
 - `src/lighting.rs` – ground tiles baked once per 64x64 world tile, and the per-frame sun shaft.
 - `src/sprites.rs` – procedural pines, the walker's poses, grass tufts, shadows.
