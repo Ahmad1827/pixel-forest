@@ -1,7 +1,7 @@
 //! Pixel Forest — Chapter 1, the Meadow.
 //!
 //! A/D or left/right arrows to walk, Space / W / Up to jump, E / S / Down to pick
-//! something up or put it down. Stand still and he sits, then lies down in the grass.
+//! something up or put it down. C lies down in the grass (and gets up again).
 //! F11 fullscreen. F12 screenshot. M mutes. Esc quits. When the chapter has faded out, any
 //! key starts it again.
 //!
@@ -194,20 +194,21 @@ async fn main() {
         if game.chapter.ended && !demo && get_last_key_pressed().is_some() {
             game.restart();
         }
-        let (dx, jump, act) = if demo {
+        let (dx, jump, act, lie) = if demo {
             pilot.input(&game)
         } else {
             let right = is_key_down(KeyCode::D) || is_key_down(KeyCode::Right);
             let left = is_key_down(KeyCode::A) || is_key_down(KeyCode::Left);
             let jump = [KeyCode::Space, KeyCode::W, KeyCode::Up].iter().any(|k| is_key_pressed(*k));
             let act = [KeyCode::E, KeyCode::S, KeyCode::Down].iter().any(|k| is_key_pressed(*k));
-            (right as i32 - left as i32, jump, act)
+            let lie = is_key_pressed(KeyCode::C);
+            (right as i32 - left as i32, jump, act, lie)
         };
 
         // The camera eases after him. The world is drawn on its pixel grid and shifted by the
         // camera's fractional offset at screen resolution; the walker, grass, flecks and motes
         // are placed at exact screen positions. Nothing ever snaps in whole game pixels.
-        game.step(dt, dx, jump, act);
+        game.step(dt, dx, jump, act, lie);
         if is_key_pressed(KeyCode::M) {
             muted = !muted;
         }

@@ -14,7 +14,7 @@ use crate::chapter::{self, Act, Chapter, Hint, KiteState, StoneAt, BESIDE};
 use crate::fx::{Flecks, Motes, Seeds, Tufts};
 use crate::lighting::{self, bayer, ihash, Lighting};
 use crate::palette::{self as P, Rgb};
-use crate::player::{EventKind, Player, FOOT_Y};
+use crate::player::{EventKind, Player, State, FOOT_Y};
 use crate::sprites::{self, lit_index, BoyFrames, Pose, TreeKey, TuftKey, ADULT_POSES, LIGHTS, POSES};
 use crate::world::{Camera, World, VIEW_H, VIEW_W};
 
@@ -74,6 +74,21 @@ pub struct Frame {
     pub clip: (i32, i32, i32, i32),
     pub scale: i32,
     pub draws: Vec<Draw>,
+}
+
+/// The whole-number scale the view is drawn at in a ww x wh window: the largest that
+/// fits, or one larger if that fills the window and cuts off no more than a sliver of
+/// the view's edges (a window a little smaller than 4x, or a TV that is not 1080p).
+pub fn view_scale(ww: i32, wh: i32) -> i32 {
+    let (w, h) = (VIEW_W, VIEW_H);
+    let fit = 1.max((ww / w).min(wh / h));
+    let cover = ((ww + w - 1) / w).max((wh + h - 1) / h);
+    let cut = |view: i32, win: i32| (view - win) as f64 / view as f64;
+    if cover > fit && cut(w * cover, ww) <= 0.12 && cut(h * cover, wh) <= 0.12 {
+        cover
+    } else {
+        fit
+    }
 }
 
 pub struct Game {
@@ -199,9 +214,16 @@ impl Game {
 
     /// Advance the simulation by dt seconds (t has already been advanced by the caller's clock).
     /// `act` picks up or puts down.
-    pub fn step(&mut self, dt: f64, dx: i32, jump: bool, act: bool) {
-        let (dx, jump) = self.chapter.input(&self.player, dx, jump);
+    pub fn step(&mut self, dt: f64, dx: i32, jump: bool, act: bool, lie: bool) {
+        let (dx, jump, lie) = self.chapter.input(&self.player, dx, jump, lie);
         let prev_x = self.player.x;
+        if lie && dx == 0 && !jump {
+            if matches!(self.player.state, State::Lying | State::Settling) {
+                self.player.get_up();
+            } else {
+                self.player.lie_down();
+            }
+        }
         self.player.update(dt, dx, &self.world, jump);
         if self.player.wade == 0.0 {
             let steps = std::mem::take(&mut self.player.steps);
@@ -220,7 +242,7 @@ impl Game {
                 EventKind::Land => self.flecks.burst(e.x, e.y, lit, 10, 0.6 + e.v.min(160.0) / 160.0),
             }
         }
-        self.chapter.update(dt, act, prev_x, &mut self.player, &self.world, &mut self.flecks);
+        self.chapter.update(dt, (act, lie), prev_x, &mut self.player, &self.world, &mut self.flecks);
         self.flecks.update(dt);
         let gust = self.chapter.gust;
         self.drift += (gust - 0.15).max(0.0) * 45.0 * dt;
@@ -420,7 +442,7 @@ impl Game {
     /// Screen-space draws for a window of ww x wh pixels.
     pub fn compose(&mut self, ww: i32, wh: i32) -> Frame {
         let (w, h) = (VIEW_W, VIEW_H);
-        let s = 1.max((ww / w).min(wh / h));
+        let s = view_scale(ww, wh);
         let (ox, oy) = ((ww - w * s).div_euclid(2), (wh - h * s).div_euclid(2));
         let (camx, camy) = (self.cam.x, self.cam.y);
         let sf = s as f64;
@@ -604,7 +626,7 @@ impl Game {
             if (t * 0.8).fract() < 0.78 {
                 // no words: a small picture says what can be done
                 const ARROW: [&str; 5] = ["#..", "##.", "###", "##.", "#.."];
-                const HOURGLASS: [&str; 7] = ["#####", "#...#", ".#.#.", "..#..", ".#.#.", "#.#.#", "#####"];
+                const KEY_C: [&str; 9] = ["#######", "#.....#", "#..##.#", "#.#...#", "#.#...#", "#.#...#", "#..##.#", "#.....#", "#######"];
                 const KEY: [&str; 9] = ["#######", "#.....#", "#.###.#", "#.#...#", "#.##..#", "#.#...#", "#.###.#", "#.....#", "#######"];
                 const SPACE: [&str; 5] = ["#############", "#...........#", "#...........#", "#.#.......#.#", "#############"];
                 let stamp = |d: &mut Vec<Draw>, rows: &[&str], cx: f64, cy: f64, flip: bool| {
@@ -625,7 +647,7 @@ impl Game {
                         stamp(&mut d, &ARROW, hx - 5.0, hy, true);
                     }
                     Hint::Toward(dir) => stamp(&mut d, &ARROW, hx + 5.0 * dir as f64, hy, dir < 0),
-                    Hint::Wait => stamp(&mut d, &HOURGLASS, hx, hy, false),
+                    Hint::Rest => stamp(&mut d, &KEY_C, hx, hy, false),
                     Hint::Act => stamp(&mut d, &KEY, hx, hy, false),
                     Hint::Jump => stamp(&mut d, &SPACE, hx, hy, false),
                 }
@@ -738,7 +760,10 @@ impl Game {
         if self.chapter.veil > 0.0 {
             d.push(Draw::Layer { layer: Layer::Veil, x: ox, y: oy, w: CW * s, h: CH * s, rows: (0, CH) });
         }
-        Frame { clip: (ox, oy, w * s, h * s), scale: s, draws: d }
+        // when the view is a little larger than the window, its edges are cut off
+        let (x0, y0) = (ox.max(0), oy.max(0));
+        let clip = (x0, y0, (ox + w * s).min(ww) - x0, (oy + h * s).min(wh) - y0);
+        Frame { clip, scale: s, draws: d }
     }
 
     /// Carry out a frame on the CPU (headless tools, screenshots in tests). The window
@@ -790,5 +815,20 @@ impl Game {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::view_scale;
+
+    #[test]
+    fn fills_the_window() {
+        assert_eq!(view_scale(1920, 1080), 4); // fullscreen 1080p: exact
+        assert_eq!(view_scale(1908, 1006), 4); // maximized under a title bar and taskbar
+        assert_eq!(view_scale(1366, 768), 3); // a 768p TV
+        assert_eq!(view_scale(960, 540), 2);
+        assert_eq!(view_scale(1920, 1200), 4); // 16:10: filling would cut too much
+        assert_eq!(view_scale(300, 200), 1);
     }
 }

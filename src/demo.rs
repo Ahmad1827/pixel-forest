@@ -67,8 +67,20 @@ impl Autopilot {
         }
     }
 
-    /// (dx, jump, act) for this frame.
-    pub fn input(&mut self, g: &Game) -> (i32, bool, bool) {
+    /// (dx, jump, act, lie) for this frame. Where the autopilot means to rest, it stands
+    /// a moment and then presses the rest key, the way a player would.
+    pub fn input(&mut self, g: &Game) -> (i32, bool, bool, bool) {
+        let (dx, jump, act) = self.steer(g);
+        let p = &g.player;
+        let rests = matches!(
+            self.step,
+            Step::RestTogether | Step::RestByBrook | Step::WaitUnderPine | Step::RestByTheStream | Step::BackOver | Step::RestWithIt
+        );
+        let lie = rests && dx == 0 && !jump && !act && p.state == State::Standing && p.idle > 0.8;
+        (dx, jump, act, lie)
+    }
+
+    fn steer(&mut self, g: &Game) -> (i32, bool, bool) {
         let t = g.t;
         self.since += t - self.last_t;
         self.last_t = t;

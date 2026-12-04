@@ -88,6 +88,9 @@ pub struct Player {
     pub guided: bool,
     /// how fast he walks, as a share of SPEED (slower in the opening)
     pub pace: f64,
+    /// standing still a while, he sits and lies down by himself (the other one does;
+    /// the boy only lies down when asked to)
+    pub auto_rest: bool,
     want: i32,
 }
 
@@ -116,6 +119,7 @@ impl Player {
             wade: 0.0,
             guided: false,
             pace: 1.0,
+            auto_rest: true,
             want: 0,
         }
     }
@@ -129,6 +133,23 @@ impl Player {
     }
 
     // ------------------------------------------------------------ update
+    /// Sit down and lie back in the grass, if he is standing with his hands free.
+    pub fn lie_down(&mut self) {
+        if self.state == State::Standing && self.jump.is_none() && self.kneel == 0.0 && !self.carrying {
+            self.state = State::Settling;
+            self.seq_t = 0.0;
+            self.seq_i = 0;
+        }
+    }
+
+    /// Lying (or going down), get up again.
+    pub fn get_up(&mut self) {
+        if matches!(self.state, State::Lying | State::Settling) {
+            self.state = State::Rising;
+            self.seq_t = 0.0;
+        }
+    }
+
     pub fn update(&mut self, dt: f64, keys_dx: i32, world: &World, mut jump_pressed: bool) {
         use State::*;
         self.t += dt;
@@ -217,7 +238,7 @@ impl Player {
         if matches!(self.state, Standing | Walking) {
             self.state = if self.vx.abs() > 2.0 || want != 0 { Walking } else { Standing };
             self.idle = if self.state == Walking || self.jump.is_some() { 0.0 } else { self.idle + dt };
-            if self.state == Standing && self.idle > SETTLE_AFTER && !self.carrying && self.kneel == 0.0 {
+            if self.state == Standing && self.idle > SETTLE_AFTER && self.auto_rest && !self.carrying && self.kneel == 0.0 {
                 self.state = Settling;
                 self.seq_t = 0.0;
                 self.seq_i = 0;
