@@ -3,8 +3,7 @@
 //! the past, jumping the brook without the stone, standing under the pine, and so
 //! on. It names the moments worth a screenshot in `shot`.
 
-use crate::chapter::{Act, Farewell, KiteState, StoneAt, CAIRN_X, LOOK_BACK_AT, PINE_X, START_STONE};
-use crate::sprites::Pose;
+use crate::chapter::{Act, KiteState, StoneAt, BRIDGE_STONE, GAPS, PINE_X, START_STONE};
 use crate::player::{Jump, State};
 use crate::render::Game;
 
@@ -21,10 +20,17 @@ enum Step {
     Cross,
     FollowKite,
     WaitUnderPine,
-    TakeAStone,
-    ToCairn,
-    ToTheEdge,
-    Goodbye,
+    ToTheStream,
+    TryTheStream,
+    RestByTheStream,
+    OverTheBridge,
+    ToTheLastBrook,
+    BackOver,
+    FetchTheStone,
+    RestWithIt,
+    CarryItOver,
+    FillTheGap,
+    CrossTheLast,
     IntoTheWood,
 }
 
@@ -81,22 +87,22 @@ impl Autopilot {
         match self.step {
             Step::Past => {
                 // walk up the hill behind the other one, until the kite goes up
-                if self.since > 4.5 {
+                if self.since > 3.0 {
                     self.snap("00_the_past");
                 }
-                if self.since > 8.0 && self.since < 9.0 {
+                if self.since > 5.0 && self.since < 6.0 {
                     self.snap("00a_carrying_the_kite");
                 }
                 if g.chapter.hint(&g.world, p).is_some() && self.since > 3.0 {
                     self.snap("00b_walk_hint");
                 }
-                if self.since < 6.0 {
+                if self.since < 2.5 {
                     return (0, false, false); // a real player looks first
                 }
                 if ch.waiting {
                     self.snap("00c_they_wait_for_him");
                 }
-                if ch.launch.is_some_and(|lt| lt > 2.8) {
+                if ch.launch.is_some_and(|lt| lt > 1.8) {
                     self.snap("00d_handing_him_the_string");
                 }
                 if ch.kite_up {
@@ -104,7 +110,7 @@ impl Autopilot {
                     self.go(Step::RestTogether, t);
                 }
                 // dawdle a moment halfway, so they wait
-                let dawdle = p.x < 130.0 && p.x > 100.0 && self.since < 14.0;
+                let dawdle = p.x < 90.0 && p.x > 70.0 && self.since < 8.0;
                 (if dawdle { 0 } else { -1 }, false, false)
             }
             Step::RestTogether => {
@@ -118,7 +124,7 @@ impl Autopilot {
                 if ch.resting && ch.companion.state != State::Walking {
                     self.snap("01b_they_sit_down");
                     let dx = toward(ch.companion.x + 6.0);
-                    return (if self.since > 2.5 { dx } else { 0 }, false, false);
+                    return (if self.since > 1.0 { dx } else { 0 }, false, false);
                 }
                 self.since = 0.0;
                 // walk a little, stop a little, the way someone plays with a kite
@@ -159,11 +165,11 @@ impl Autopilot {
                 // lying by the water, he remembers who stood in the gap
                 if ch.ghost_level() >= 2 {
                     self.snap("06b_someone_stood_here");
-                    if self.since > 9.0 {
+                    if self.since > 4.0 {
                         self.go(Step::FetchStone, t);
                     }
                 }
-                if self.since > 20.0 {
+                if self.since > 12.0 {
                     self.go(Step::FetchStone, t);
                 }
                 (0, false, false)
@@ -221,60 +227,145 @@ impl Autopilot {
                     self.snap("13_freed");
                 }
                 if k.state == KiteState::Flying && self.since > 2.0 && ch.gust > 0.2 {
-                    self.go(Step::TakeAStone, t);
+                    self.go(Step::ToTheStream, t);
                 }
                 (0, false, false)
             }
-            Step::TakeAStone => {
+            Step::ToTheStream => {
                 if ch.leaving > 1.2 && ch.ghost_view(p).is_some() {
                     self.snap("13b_watching_him_go");
                 }
-                if p.carrying {
-                    self.go(Step::ToCairn, t);
-                    return (0, false, false);
-                }
-                let s = ch.stones.iter().find(|s| s.at == StoneAt::Ground && s.x > PINE_X).map(|s| s.x).unwrap_or(p.x);
-                let dx = toward(s - 3.0);
-                (dx, false, dx == 0 && grounded && self.since > 0.3)
-            }
-            Step::ToCairn => {
-                if !p.carrying && p.kneel == 0.0 {
-                    if self.since > 0.8 {
-                        self.snap("14_the_cairn");
-                    }
-                    if self.since > 1.6 {
-                        self.go(Step::ToTheEdge, t);
-                    }
-                    return (0, false, false);
-                }
-                let dx = toward(CAIRN_X - 8.0);
-                (dx, false, dx == 0 && grounded)
-            }
-            Step::ToTheEdge => {
-                if p.x > LOOK_BACK_AT && !p.facing_right {
-                    self.snap("15_looking_back");
-                    self.go(Step::Goodbye, t);
+                if p.x > ch.bridge.0 - 14.0 {
+                    self.snap("14_the_posts");
+                    self.go(Step::TryTheStream, t);
                 }
                 (1, false, false)
             }
-            Step::Goodbye => {
-                // lie down one last time, and stay until they have gone
-                if ch.ghost_view(p).is_some_and(|g| g.pose == Pose::Sit) {
-                    self.snap("16_they_sit_up");
+            Step::TryTheStream => {
+                // a real player tries to jump it first
+                if p.wade > 0.0 {
+                    self.snap("15_too_wide");
                 }
-                if ch.farewell == Farewell::Done {
-                    self.snap("17_gone");
-                    if self.since > 1.0 {
-                        self.go(Step::IntoTheWood, t);
-                    }
-                } else {
-                    self.since = 0.0;
+                if p.wade == 0.0 && self.since > 2.0 && ch.dry(&g.world, p.x) {
+                    self.go(Step::RestByTheStream, t);
+                }
+                (if self.since < 1.0 { 1 } else { 0 }, edge && self.since < 1.0, false)
+            }
+            Step::RestByTheStream => {
+                if ch.bridge_up() && ch.ghost_level() >= 2 {
+                    self.snap("16_the_bridge_remembered");
+                }
+                if ch.bridge_up() && ch.memory > 0.6 {
+                    self.go(Step::OverTheBridge, t);
                 }
                 (0, false, false)
             }
+            Step::OverTheBridge => {
+                if p.x > ch.bridge.0 + 10.0 && p.x < ch.bridge.1 {
+                    self.snap("17_on_the_bridge");
+                }
+                if p.x > ch.bridge.1 + 6.0 {
+                    self.go(Step::ToTheLastBrook, t);
+                }
+                (1, false, false)
+            }
+            Step::ToTheLastBrook => {
+                if !ch.bridge_up() && self.since > 1.0 {
+                    self.snap("18_gone_behind_him");
+                }
+                if edge && p.x > ch.slots[GAPS[1]].x - 40.0 {
+                    if self.since > 2.0 {
+                        self.snap("19_nothing_to_fill_it");
+                    }
+                    if self.since > 3.5 {
+                        self.go(Step::BackOver, t);
+                    }
+                    return (0, false, false);
+                }
+                (1, false, false)
+            }
+            Step::BackOver => {
+                // back to the far bank, lie down and remember it, and cross back
+                if p.x < ch.bridge.0 - 2.0 && p.wade == 0.0 {
+                    self.go(Step::FetchTheStone, t);
+                    return (0, false, false);
+                }
+                if ch.bridge_up() && ch.memory > 0.6 || ch.bridge_up() && ch.leaving > 0.0 {
+                    return (-1, false, false);
+                }
+                if p.x > ch.bridge.1 + 4.0 && !p.lying_down() && ch.memory == 0.0 {
+                    return (-1, false, false);
+                }
+                (0, false, false)
+            }
+            Step::FetchTheStone => {
+                if p.carrying {
+                    self.snap("20_the_stone_by_the_posts");
+                    self.go(Step::RestWithIt, t);
+                    return (0, false, false);
+                }
+                let s = ch.stones.iter().find(|s| s.at == StoneAt::Ground && s.x > PINE_X).map(|s| s.x).unwrap_or(BRIDGE_STONE);
+                let dx = toward(s - 3.0);
+                (dx, false, dx == 0 && grounded && self.since > 0.3)
+            }
+            Step::RestWithIt => {
+                // to the water's edge, then stand: he sets it down and lies beside it
+                if ch.bridge_up() && ch.memory > 0.65 {
+                    self.snap("21_setting_it_down_to_remember");
+                    self.go(Step::CarryItOver, t);
+                    return (0, false, false);
+                }
+                if p.carrying && !edge && p.kneel == 0.0 && p.jump.is_none() {
+                    return (1, false, false);
+                }
+                (0, false, false)
+            }
+            Step::CarryItOver => {
+                if p.carrying && p.x > ch.bridge.0 + 6.0 {
+                    self.snap("22_carrying_it_over");
+                }
+                if p.carrying && p.x > ch.bridge.1 + 6.0 {
+                    self.log.push(format!("{t:7.2}s  over with the stone: {:.2}s watched, memory {:.2}", ch.leaving, ch.memory));
+                    self.go(Step::FillTheGap, t);
+                    return (1, false, false);
+                }
+                if !p.carrying {
+                    // pick it up again, then go
+                    let near = ch.stones.iter().find(|s| s.at == StoneAt::Ground && (s.x - p.x).abs() < 9.0);
+                    if let Some(s) = near {
+                        let dir = if s.x > p.x { 1 } else { -1 };
+                        if !matches!(p.state, State::Standing | State::Walking) {
+                            return (dir, false, false); // up first
+                        }
+                        return (0, false, grounded);
+                    }
+                    if p.wade > 0.0 || self.since > 30.0 {
+                        self.log.push(format!("{t:7.2}s  lost the stone"));
+                    }
+                    return (-1, false, false);
+                }
+                (1, false, false)
+            }
+            Step::FillTheGap => {
+                if ch.slots[GAPS[1]].filled {
+                    self.snap("23_the_last_stone");
+                    self.go(Step::CrossTheLast, t);
+                    return (0, false, false);
+                }
+                if edge && p.carrying {
+                    return (0, false, true);
+                }
+                (if p.carrying { 1 } else { 0 }, false, false)
+            }
+            Step::CrossTheLast => {
+                if p.x > ch.slots[GAPS[1] + 2].x + 12.0 {
+                    self.go(Step::IntoTheWood, t);
+                }
+                (1, edge && self.since > 0.6, false)
+            }
             Step::IntoTheWood => {
                 if ch.veil > 0.3 {
-                    self.snap("18_into_the_wood");
+                    self.snap("24_into_the_wood");
                 }
                 (1, false, false)
             }

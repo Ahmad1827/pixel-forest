@@ -737,22 +737,6 @@ pub fn stepping_stone() -> Canvas {
     s
 }
 
-pub const CAIRN_MAX: usize = 8;
-const CAIRN_STONES: [(i32, i32, i32); CAIRN_MAX] =
-    [(10, 4, 0), (8, 3, 1), (7, 3, 1), (5, 3, 3), (5, 2, 2), (4, 2, 3), (4, 2, 2), (3, 2, 3)];
-
-/// A small pile of n stones, left by whoever came this way before (11x22, base on the last row).
-pub fn cairn(n: usize) -> Canvas {
-    let mut s = Canvas::new(11, 22);
-    let mut y = 22;
-    for &(w, h, dx) in CAIRN_STONES.iter().take(n) {
-        y -= h;
-        s.blit(&rock(w, h), dx, y);
-        y += 1; // each stone sits a little into the one below
-    }
-    s
-}
-
 // --------------------------------------------------------------------- kite
 /// The kite, 11x12, leaning -1/0/1 with the wind: the same red as his shirt, lit half
 /// left, shaded half right. Worn: years later, faded, with a tear in the shaded half.

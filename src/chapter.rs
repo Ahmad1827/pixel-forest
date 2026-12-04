@@ -10,24 +10,21 @@
 //!
 //! * a brook with one stepping stone missing: carry a stone to it and let it go;
 //! * the lone pine the kite is caught in: no jump reaches it. Lying still brings the
-//!   wind that frees it, and the wind takes it on into the dark wood. It is not his
-//!   to keep;
-//! * a cairn at the edge of the forest: anyone may add a stone. Nothing happens.
+//!   wind that frees it, and the wind takes it on downhill. It is not his to keep;
+//! * a deep stream where a footbridge used to be: only the posts are left. Lie down by
+//!   it and he remembers it whole, with the other one standing on it. When he gets
+//!   up they stay and watch him, and the bridge stays as long as they do: cross on it
+//!   before it goes;
+//! * a last brook with a stepping stone missing and no stone anywhere on that side.
+//!   The only one is back across the stream, by the posts. He cannot lie down with
+//!   it in his arms, so he sets it down, remembers, gets up, takes it up again and
+//!   carries it over while the bridge lasts (slowly: it is heavy).
 //!
 //! Wherever he lies still for a while, he remembers: the light warms and the other
 //! one is there again, until he gets up. Where they are depends on where he lies:
-//! beside him in the grass, or standing in the brook where the stone is missing, under
-//! the pine looking up, kneeling at the cairn. The places remember what was done there.
-//! The further downhill he goes, the fainter it is. Going back up the hill finds only
-//! grass.
-//!
-//! When he gets up, they do not go at once. They stay where they were, turn, and
-//! watch him walk away; only then do they fade.
-//!
-//! At the edge of the wood he stops once and looks back up the hill. If he lies down
-//! there, it all comes back one last time, clearer than anywhere since the hilltop:
-//! the other one sits up, looks at him a while, lies back down and is gone, while he
-//! is still lying there. After that, lying still brings nothing back.
+//! beside him in the grass, or standing in a brook where a stone is missing, under
+//! the pine looking up, on the bridge. The places remember what was done there.
+//! The further downhill he goes, the fainter it is.
 //!
 //! Then the meadow closes into the dark wood and the picture fades.
 //! No text anywhere; everything is told by the world.
@@ -35,85 +32,85 @@
 use crate::fx::Flecks;
 use crate::palette::{self as P, Rgb};
 use crate::player::{EventKind, Jump, Player, State, AIR_TIME, FOOT_Y, KNEEL_TIME, SETTLE_AFTER};
-use crate::sprites::CAIRN_MAX;
 use crate::world::{smoothstep, Shape, Stream, Tree, World};
 
 pub const SEED: i64 = 7;
 pub const LEFT_WALL: f64 = -90.0;
-pub const START_STONE: f64 = 150.0;
-pub const STREAM_X: f64 = 305.0; // where the brook crosses the path
+/// The first brook, where the path crosses it.
+pub const STREAM_X: f64 = 305.0;
 const STREAM_HALF: f64 = 27.0;
+/// The deep stream with the old footbridge: too wide to jump.
+pub const BRIDGE_X: f64 = 715.0;
+const BRIDGE_HALF: f64 = 30.0;
+/// The last brook.
+pub const BROOK2_X: f64 = 885.0;
+const BROOK2_HALF: f64 = 25.0;
 /// stepping stones, as fractions of the way across; the first is missing
 const SLOT_AT: [f64; 3] = [0.2, 0.66, 0.86];
+/// the slots with no stone in them at first: the first of each brook
+pub const GAPS: [usize; 2] = [0, 3];
 /// the longest hop that will carry him onto a stone (the missing one makes the gap longer)
 const HOP_REACH: f64 = 32.0;
 const STREAM_LEAN: f64 = 0.3;
-pub const KITE_REST: f64 = 410.0; // it comes down in the grass across the brook
+/// The stone for the first brook, a little way up from it.
+pub const START_STONE: f64 = 252.0;
+/// The stone by the bridge posts, on the near side: the only one for the last brook.
+pub const BRIDGE_STONE: f64 = 664.0;
+pub const KITE_REST: f64 = 405.0; // it comes down in the grass across the brook
 pub const PINE_X: f64 = 560.0;
-pub const LATE_STONES: [f64; 2] = [688.0, 736.0];
-pub const CAIRN_X: f64 = 862.0;
-const CLOSE_AT: f64 = 1120.0;
-pub const END_X: f64 = 1070.0;
+const CLOSE_AT: f64 = 1110.0;
+pub const END_X: f64 = 1000.0;
 const KITE_AWAY: f64 = 1500.0;
 
 const PINE_UP: f64 = 14.0; // the pine stands this far above the path line
 const PINE_KITE_Z: f64 = 74.0; // and holds the kite this high
-const STILL_WIND: f64 = 1.2; // seconds lying still before the wind starts to rise
-const STILL_FREE: f64 = 5.4; // ... and before it frees the kite
+const STILL_WIND: f64 = 0.8; // seconds lying still before the wind starts to rise
+const STILL_FREE: f64 = 3.6; // ... and before it frees the kite
 
 /// In the past he stays on the hilltop.
 pub const PAST_RIGHT: f64 = 70.0;
 const PAST_LEFT: f64 = -60.0;
 /// Seconds of the opening before he can move, while the picture comes up.
-pub const INTRO: f64 = 4.0;
+pub const INTRO: f64 = 2.0;
 /// The other one sets off up the hill after this long.
-const SET_OFF: f64 = 5.5;
+const SET_OFF: f64 = 2.4;
 /// On the way up they both stroll.
-const STROLL: f64 = 0.62;
+const STROLL: f64 = 0.8;
 /// On the hilltop: the other one lifts the kite over their head, hands him the
 /// string, and when the wind comes lets it go (seconds into that).
-const RAISE: f64 = 1.6;
-pub const HANDED: f64 = 2.4;
-const RELEASE: f64 = 4.2;
+const RAISE: f64 = 1.0;
+pub const HANDED: f64 = 1.5;
+const RELEASE: f64 = 2.6;
 /// The past begins lower down the meadow: they walk up to the hilltop together, the
 /// other one leading and carrying the kite.
-pub const PAST_START: f64 = 200.0;
+pub const PAST_START: f64 = 120.0;
 /// Where the other one stops on the hilltop and the kite goes up.
 const HILLTOP: f64 = 10.0;
 /// The other one waits for him if he falls this far behind.
 const LEAD: f64 = 42.0;
 /// After this much walking about with the kite (or this long after it went up), the
 /// other one stops, sits down in the grass and lies back, and waits for him.
-const PLAYED: f64 = 7.0;
-const REST_BY: f64 = 35.0;
+const PLAYED: f64 = 4.0;
+const REST_BY: f64 = 16.0;
 /// How close he has to lie to them.
 const NEAR: f64 = 26.0;
 /// Seconds lying there together before the picture goes dark.
-const TOGETHER: f64 = 3.6;
+const TOGETHER: f64 = 2.4;
 /// If he never rests, the past ends anyway.
-const PAST_MAX: f64 = 75.0; // seconds after the kite went up
-const CUT_DARK: f64 = 2.8; // fading out of the past
-const CUT_HOLD: f64 = 1.6; // black
+const PAST_MAX: f64 = 45.0; // seconds after the kite went up
+const CUT_DARK: f64 = 2.0; // fading out of the past
+const CUT_HOLD: f64 = 1.0; // black
 /// How far behind him (up the slope, into the picture) the other one walks and lies.
 pub const BESIDE: f64 = 5.0;
-const REMEMBER_AFTER: f64 = 2.2; // seconds lying still before the memory comes
+const REMEMBER_AFTER: f64 = 1.4; // seconds lying still before the memory comes
+const REMEMBER_RATE: f64 = 0.45; // how fast it comes back
 /// Getting up, he is watched this long before they start to fade, and the fade is slow.
 pub const WATCH: f64 = 2.6;
+/// On the bridge they wait longer: until he is over, if he does not dawdle.
+pub const WATCH_BRIDGE: f64 = 4.6;
 const WATCH_FADE: f64 = 0.3;
-/// Lying down anywhere past here is the last time.
-pub const FAREWELL_FROM: f64 = 925.0;
-/// The last time it comes back this clearly.
-const FAREWELL_CAP: f64 = 0.82;
-/// The goodbye, in seconds after it has fully come back: sitting up, sitting, lying
-/// back, and then going.
-const FW_RISE: f64 = 2.0;
-const FW_SIT: f64 = 2.6;
-const FW_DOWN: f64 = 6.2;
-const FW_BACK: f64 = 6.8;
-const FW_GO: f64 = 8.0;
-/// Where he stops and looks back, and for how long.
-pub const LOOK_BACK_AT: f64 = 950.0;
-const LOOK_BACK: f64 = 1.8;
+/// However far down, the bridge comes back at least this clearly.
+const BRIDGE_CAP: f64 = 0.7;
 
 /// The boy at the start: lower down the meadow, turned uphill toward the top.
 pub fn start_player(world: &World) -> Player {
@@ -131,14 +128,29 @@ fn feet_y(world: &World, x: f64) -> f64 {
 pub fn shape(seed: i64) -> Shape {
     let plain = World::new(seed);
     let pine_y = plain.path_y(PINE_X) - PINE_UP;
-    let cairn_y = plain.path_y(CAIRN_X) - 7.0;
+    let stream = |x: f64, half: f64| Stream { x0: x, y0: feet_y(&plain, x), half, lean: STREAM_LEAN };
     Shape {
         open_from: -40.0,
         close_at: CLOSE_AT,
-        streams: vec![Stream { x0: STREAM_X, y0: feet_y(&plain, STREAM_X), half: STREAM_HALF, lean: STREAM_LEAN }],
+        streams: vec![stream(STREAM_X, STREAM_HALF), stream(BRIDGE_X, BRIDGE_HALF), stream(BROOK2_X, BROOK2_HALF)],
         extra_trees: vec![Tree { x: PINE_X as i32, y: pine_y as i32, v: 5, tone: 5, rim: 0 }],
-        clear: vec![(PINE_X, pine_y, 20.0), (CAIRN_X, cairn_y, 16.0)],
+        clear: vec![(PINE_X, pine_y, 20.0)],
     }
+}
+
+/// Where the path runs into and out of the water of the stream crossing it at x0.
+pub fn crossing(world: &World, x0: f64) -> (f64, f64) {
+    let st = world.shape.as_ref().expect("chapter world").streams.iter().find(|s| s.x0 == x0).expect("stream");
+    let wet = |x: f64| st.depth(x, feet_y(world, x)) > 0.0;
+    let mut xa = x0 - 90.0;
+    while !wet(xa) {
+        xa += 0.25;
+    }
+    let mut xb = xa;
+    while wet(xb) {
+        xb += 0.25;
+    }
+    (xa, xb)
 }
 
 /// Which part of the chapter is playing.
@@ -176,27 +188,16 @@ pub struct Kite {
 }
 
 /// Where the other one is when he remembers them.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Echo {
     /// lying in the grass beside him
     Beside,
-    /// standing in the brook, where the stepping stone is missing
-    Brook,
+    /// standing in a brook, where this stepping stone is missing
+    Brook(usize),
     /// under the lone pine, looking up at the kite
     Pine,
-    /// kneeling at the cairn
-    Cairn,
-}
-
-/// The last time he remembers, at the edge of the wood.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Farewell {
-    /// still to come
-    Not,
-    /// happening: seconds since it fully came back (0 until then)
-    Now(f64),
-    /// over: nothing comes back any more
-    Done,
+    /// halfway over the footbridge that is no longer there
+    Bridge,
 }
 
 /// Where a memory of the other one is, once it has come: it stays put when he gets up.
@@ -240,8 +241,6 @@ pub enum Hint {
 pub enum Target {
     Ground,
     Slot(usize),
-    Cairn,
-    Water,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -258,9 +257,11 @@ pub struct Stone {
     pub y: f64,
     pub z: f64,
     pub at: StoneAt,
+    /// where it lay at first: a stone lost in the water turns up there again
+    home: (f64, f64),
 }
 
-/// A stepping stone place in the brook.
+/// A stepping stone place in a brook.
 pub struct Slot {
     pub x: f64,
     pub y: f64,
@@ -305,14 +306,13 @@ pub struct Chapter {
     pub anchor: Option<Anchor>,
     /// seconds since he got up from a memory
     pub leaving: f64,
-    pub farewell: Farewell,
-    /// looking back up the hill at the edge: None before, then seconds since
-    look_back: Option<f64>,
     pub kite: Kite,
     pub stones: Vec<Stone>,
     pub slots: Vec<Slot>,
-    pub cairn: usize,
-    pub cairn_xy: (f64, f64),
+    /// where the path runs into and out of the deep stream
+    pub bridge: (f64, f64),
+    /// he has come to the last brook and seen the gap
+    pub seen_last_brook: bool,
     pub pine_xy: (f64, f64),
     /// wind strength 0..1: sways grass and trees, carries seeds and the kite
     pub gust: f64,
@@ -320,7 +320,6 @@ pub struct Chapter {
     gust_peak: f64,
     /// how long he has lain still under the pine
     pub still: f64,
-    stood: f64, // seconds since he first got up (for the opening gust)
     pending: Pending,
     returning: Option<f64>, // walking back out of the water to this x
     last_dry: f64,
@@ -334,31 +333,22 @@ pub struct Chapter {
 
 impl Chapter {
     pub fn new(world: &World, player: &Player) -> Self {
-        let st = &world.shape.as_ref().expect("chapter world").streams[0];
-        // where the path runs into and out of the water
-        let wet = |x: f64| st.depth(x, feet_y(world, x)) > 0.0;
-        let mut xa = STREAM_X - 80.0;
-        while !wet(xa) {
-            xa += 0.25;
+        // three stepping stones in each brook; the first one is missing
+        let mut slots = Vec::new();
+        for x0 in [STREAM_X, BROOK2_X] {
+            let (xa, xb) = crossing(world, x0);
+            for (i, f) in SLOT_AT.iter().enumerate() {
+                let x = (xa + (xb - xa) * f).round();
+                slots.push(Slot { x, y: feet_y(world, x), filled: i != 0 });
+            }
         }
-        let mut xb = xa;
-        while wet(xb) {
-            xb += 0.25;
-        }
-        let span = xb - xa;
-        // three stepping stones; the first one is missing
-        let slots = SLOT_AT
+        let stones = [START_STONE, BRIDGE_STONE]
             .iter()
-            .enumerate()
-            .map(|(i, f)| {
-                let x = (xa + span * f).round();
-                Slot { x, y: feet_y(world, x), filled: i != 0 }
+            .map(|&x| {
+                let y = feet_y(world, x) + 1.0;
+                Stone { x, y, z: 0.0, at: StoneAt::Ground, home: (x, y) }
             })
             .collect();
-        let mut stones: Vec<Stone> = Vec::new();
-        for x in std::iter::once(START_STONE).chain(LATE_STONES) {
-            stones.push(Stone { x, y: feet_y(world, x) + 1.0, z: 0.0, at: StoneAt::Ground });
-        }
         let pine = world.shape.as_ref().unwrap().extra_trees[0];
         Chapter {
             act: Act::Past,
@@ -378,8 +368,6 @@ impl Chapter {
             glow: 0.0,
             anchor: None,
             leaving: 0.0,
-            farewell: Farewell::Not,
-            look_back: None,
             kite: Kite {
                 x: player.x + 30.0,
                 y: player.y - 22.0,
@@ -390,14 +378,13 @@ impl Chapter {
             },
             stones,
             slots,
-            cairn: 3,
-            cairn_xy: (CAIRN_X, world.path_y(CAIRN_X) - 7.0),
+            bridge: crossing(world, BRIDGE_X),
+            seen_last_brook: false,
             pine_xy: (pine.x as f64, pine.y as f64),
             gust: 0.1,
             gust_hold: 0.0,
             gust_peak: 0.0,
             still: 0.0,
-            stood: 0.0,
             pending: Pending::None,
             returning: None,
             last_dry: player.x,
@@ -408,9 +395,19 @@ impl Chapter {
         }
     }
 
-    /// Solid footing at x: dry ground, or a stepping stone.
-    pub fn dry(&self, world: &World, x: f64) -> bool {
+    /// Solid ground at x without the remembered bridge: dry land, or a stepping stone.
+    fn ground(&self, world: &World, x: f64) -> bool {
         world.water(x, feet_y(world, x)) <= 0.0 || self.slots.iter().any(|s| s.filled && (x - s.x).abs() <= 3.5)
+    }
+
+    /// Whether the footbridge is there now: while he remembers it clearly enough.
+    pub fn bridge_up(&self) -> bool {
+        self.anchor.is_some_and(|a| a.echo == Echo::Bridge) && self.ghost_level() > 0
+    }
+
+    /// Solid footing at x: dry ground, a stepping stone, or the bridge while it lasts.
+    pub fn dry(&self, world: &World, x: f64) -> bool {
+        self.ground(world, x) || self.bridge_up() && x > self.bridge.0 - 3.0 && x < self.bridge.1 + 3.0
     }
 
     /// Footing across the water within reach of a hop from x toward dir: a stepping
@@ -438,7 +435,7 @@ impl Chapter {
         None
     }
 
-    /// At take-off beside the brook, aim the hop at the next footing, if one is in reach.
+    /// At take-off beside a brook, aim the hop at the next footing, if one is in reach.
     fn aim(&self, player: &mut Player, world: &World) {
         if player.vx.abs() < 1.0 {
             return;
@@ -462,7 +459,7 @@ impl Chapter {
         }
         let launching = self.launch.is_some() && !self.kite_up;
         let opening = self.act == Act::Past && (self.t < INTRO || launching);
-        if self.act == Act::Cut || opening || self.look_back.is_some_and(|t| t < LOOK_BACK) {
+        if self.act == Act::Cut || opening {
             return (0, false);
         }
         match self.returning {
@@ -494,21 +491,13 @@ impl Chapter {
                 if player.state != State::Lying {
                     self.moved = true;
                 }
-                // the first time at the edge of the wood he stops and looks back up the hill
-                match self.look_back {
-                    None if player.x > LOOK_BACK_AT && player.jump.is_none() && !player.carrying && player.kneel == 0.0 => {
-                        self.look_back = Some(0.0)
-                    }
-                    Some(t) if t < LOOK_BACK => {
-                        self.look_back = Some(t + dt);
-                        player.facing_right = false;
-                    }
-                    _ => {}
+                if player.x > self.slots[GAPS[1]].x - 40.0 {
+                    self.seen_last_brook = true;
                 }
             }
         }
 
-        // ---- ground: the hilltop behind him, the brook in front
+        // ---- ground: the hilltop behind him, the brooks in front
         let (left, right) = match self.act {
             Act::Past if self.kite_up => (PAST_LEFT, PAST_RIGHT),
             Act::Past => (PAST_LEFT, PAST_START + 30.0),
@@ -533,7 +522,8 @@ impl Chapter {
             }
             None if !airborne && !self.dry(world, player.x) => {
                 if landed || !self.dry(world, prev_x) {
-                    // fell short: a splash, and he wades back to where he jumped from
+                    // fell short, or the bridge went from under him: a splash, and he
+                    // wades back to where he last stood on the ground
                     let wy = feet_y(world, player.x);
                     flecks.burst_cols(player.x, wy, water_cols(world, player.x, wy), 14, 1.0);
                     self.sounds.push(crate::sound::Sfx::Splash);
@@ -550,7 +540,7 @@ impl Chapter {
             }
             None => {}
         }
-        if self.returning.is_none() && !airborne && self.dry(world, player.x) {
+        if self.returning.is_none() && !airborne && self.ground(world, player.x) {
             self.last_dry = player.x;
         }
         if player.wade > 0.0 {
@@ -564,9 +554,6 @@ impl Chapter {
         self.handle_stones(dt, act, player, world, flecks);
 
         // ---- the kite
-        if player.state != State::Lying && player.state != State::Rising && player.state != State::Settling {
-            self.stood += dt;
-        }
         self.update_kite(dt, player, world);
 
         // ---- wind: a soft breeze, gusts, and the long wind that comes to someone lying still
@@ -593,14 +580,14 @@ impl Chapter {
 
         // ---- the opening and the ending
         if self.act == Act::Past {
-            self.veil = (self.veil - dt / 4.5).max(0.0);
+            self.veil = (self.veil - dt / 3.0).max(0.0);
         } else if player.x > END_X {
             self.veil = (self.veil + dt / 3.5).min(1.0);
             if self.veil >= 1.0 {
                 self.ended = true;
             }
         } else {
-            self.veil = (self.veil - dt / 3.5).max(0.0);
+            self.veil = (self.veil - dt / 2.5).max(0.0);
         }
     }
 
@@ -697,7 +684,6 @@ impl Chapter {
         *player = Player::new(0.0, world);
         self.act = Act::Present;
         self.veil = 1.0;
-        self.stood = 0.0;
         self.last_dry = player.x;
         let k = &mut self.kite;
         k.state = KiteState::Flying;
@@ -713,66 +699,49 @@ impl Chapter {
         let lying = player.state == State::Lying;
         self.lain = if lying { self.lain + dt } else { 0.0 };
         let remembering = self.lain > REMEMBER_AFTER;
-        if self.farewell == Farewell::Not && remembering && player.x > FAREWELL_FROM && self.memory == 0.0 {
-            self.farewell = Farewell::Now(0.0);
-        }
-        let cap = match self.farewell {
-            Farewell::Not => memory_cap(player.x),
-            Farewell::Now(_) => FAREWELL_CAP,
-            Farewell::Done => 0.0,
-        };
+        let here = self.echo(player.x);
+        let cap = if here == Echo::Bridge { memory_cap(player.x).max(BRIDGE_CAP) } else { memory_cap(player.x) };
         let mut target = if remembering { cap } else { 0.0 };
         // somewhere else: what still lingers from the last place goes first
-        let far = self.anchor.is_some_and(|a| (a.at - player.x).abs() > 12.0);
+        let far = self.anchor.is_some_and(|a| a.echo != here || a.echo == Echo::Beside && (a.at - player.x).abs() > 12.0);
         if far {
             target = 0.0;
-        }
-        if let Farewell::Now(ft) = self.farewell {
-            let ft = if ft > 0.0 || self.memory > cap - 0.02 { ft + dt } else { 0.0 };
-            self.farewell = Farewell::Now(ft);
-            if ft > FW_GO {
-                target = 0.0; // and they are gone, while he is still lying there
-            }
         }
         if lying {
             self.leaving = 0.0;
         } else if self.anchor.is_some() {
             self.leaving += dt;
         }
-        let down = if lying && !far {
-            0.25 // the goodbye fading
-        } else if lying {
+        let watch = if self.anchor.is_some_and(|a| a.echo == Echo::Bridge) { WATCH_BRIDGE } else { WATCH };
+        let down = if lying && far {
             1.6
-        } else if self.leaving < WATCH {
+        } else if lying {
+            0.25
+        } else if self.leaving < watch {
             0.0 // watching him go
         } else {
             WATCH_FADE
         };
-        let rate = if target > self.memory { 0.3 } else { down };
+        let rate = if target > self.memory { REMEMBER_RATE } else { down };
         self.memory += (target - self.memory).clamp(-rate * dt, rate * dt);
         if self.memory > 0.0 && self.anchor.is_none() {
-            let echo = if self.farewell == Farewell::Not { self.echo(player.x) } else { Echo::Beside };
-            let (x, y) = match echo {
+            let (x, y) = match here {
                 Echo::Beside => (player.x - 4.0, player.y - BESIDE),
-                Echo::Brook => (self.slots[0].x, self.slots[0].y),
+                Echo::Brook(k) => (self.slots[k].x, self.slots[k].y),
                 Echo::Pine => {
                     let x = self.pine_xy.0 - 9.0;
                     (x, feet_y(world, x) - BESIDE)
                 }
-                Echo::Cairn => {
-                    let x = self.cairn_xy.0 - 9.0;
-                    (x, feet_y(world, x) - BESIDE)
+                Echo::Bridge => {
+                    let x = (self.bridge.0 + self.bridge.1) / 2.0;
+                    (x, feet_y(world, x) - 1.0)
                 }
             };
-            self.anchor = Some(Anchor { x, y, echo, at: player.x, right: player.facing_right });
+            self.anchor = Some(Anchor { x, y, echo: here, at: player.x, right: player.facing_right });
         }
         if self.memory <= 0.0 {
             self.anchor = None;
             self.leaving = 0.0;
-            if let Farewell::Now(ft) = self.farewell {
-                // once it has fully come back, that was the last time; got up before, it waits
-                self.farewell = if ft > 0.0 { Farewell::Done } else { Farewell::Not };
-            }
         }
         // the light: as warm as the memory while he lies there, cooling as soon as he is up
         let gt = if lying { self.memory } else { 0.0 };
@@ -787,23 +756,12 @@ impl Chapter {
             return None;
         }
         let toward = player.x >= a.x;
-        let mut pose = match a.echo {
-            Echo::Beside => Pose::Lie,
-            Echo::Brook | Echo::Pine => Pose::Stand,
-            Echo::Cairn => Pose::Crouch,
-        };
+        let mut pose = if a.echo == Echo::Beside { Pose::Lie } else { Pose::Stand };
         let mut right = match a.echo {
             Echo::Beside => a.right,
-            Echo::Brook => toward,
-            _ => true,
+            Echo::Pine => true,
+            _ => toward,
         };
-        if let Farewell::Now(ft) = self.farewell {
-            // they sit up, look at him a while, and lie back down
-            if ft > FW_RISE && ft < FW_BACK {
-                pose = if ft < FW_SIT || ft > FW_DOWN { Pose::Recline } else { Pose::Sit };
-                right = toward;
-            }
-        }
         if self.leaving > 0.0 {
             // he is up and going: they turn to watch him
             right = toward;
@@ -811,7 +769,7 @@ impl Chapter {
                 pose = if self.leaving < 0.5 { Pose::Recline } else { Pose::Sit };
             }
         }
-        Some(GhostView { x: a.x, y: a.y, pose, right, wet: a.echo == Echo::Brook })
+        Some(GhostView { x: a.x, y: a.y, pose, right, wet: matches!(a.echo, Echo::Brook(_)) })
     }
 
     /// A small wordless hint for what can be done right now, and where to show it.
@@ -832,7 +790,7 @@ impl Chapter {
                     }
                     return None;
                 }
-                if self.walked < 0.6 && self.up_t > 3.0 && !self.resting {
+                if self.walked < 0.6 && self.up_t > 2.0 && !self.resting {
                     return Some((Hint::Walk, over.0, over.1 - 8.0));
                 }
                 if self.resting && c.lying_down() {
@@ -848,30 +806,58 @@ impl Chapter {
             }
             Act::Present => {
                 if !self.moved {
-                    return if self.present_t > 5.0 { Some((Hint::Walk, over.0, over.1)) } else { None };
+                    return if self.present_t > 3.0 { Some((Hint::Walk, over.0, over.1)) } else { None };
                 }
+                let x = player.x;
                 let dir = if player.facing_right { 1.0 } else { -1.0 };
-                if player.carrying && up {
-                    let at_water = !self.dry(world, player.x + dir * 6.0) && self.slots[0].x > player.x - 30.0;
-                    let at_cairn = (player.x - self.cairn_xy.0).abs() < 18.0;
-                    return if at_water || at_cairn { Some((Hint::Act, over.0, over.1)) } else { None };
+                let (ba, bb) = self.bridge;
+                let at_bridge = (x - ba).abs() < 16.0 || (x - bb).abs() < 16.0;
+                let bridge_up = self.bridge_up();
+                if bridge_up && self.leaving > 0.0 && at_bridge && up {
+                    // up again, and the bridge still there: over it, now
+                    let a = self.anchor.unwrap();
+                    return Some((Hint::Toward(if a.at < a.x { 1 } else { -1 }), over.0, over.1));
                 }
-                if !self.slots[0].filled && up {
-                    let near = self.stones.iter().find(|s| s.at == StoneAt::Ground && (s.x - player.x).abs() < 36.0 && s.x < STREAM_X);
-                    if let Some(s) = near {
+                if player.carrying && up {
+                    let at_gap = GAPS.iter().any(|&k| {
+                        let s = &self.slots[k];
+                        !s.filled && (s.x - x) * dir > 0.0 && (s.x - x).abs() < 26.0
+                    });
+                    if at_gap && !self.dry(world, x + dir * 6.0) {
+                        return Some((Hint::Act, over.0, over.1));
+                    }
+                    if at_bridge && !bridge_up && player.idle > 0.6 {
+                        return Some((Hint::Wait, over.0, over.1)); // set it down, and rest by it
+                    }
+                    return None;
+                }
+                // a stone that is wanted somewhere
+                let wanted = |s: &Stone| {
+                    if s.at != StoneAt::Ground || (s.x - x).abs() >= 36.0 {
+                        return false;
+                    }
+                    let first = !self.slots[GAPS[0]].filled && s.x < STREAM_X;
+                    let last = !self.slots[GAPS[1]].filled && self.seen_last_brook && s.x > STREAM_X + 60.0;
+                    first || last
+                };
+                if up {
+                    if let Some(s) = self.stones.iter().find(|s| wanted(s)) {
                         return Some((Hint::Act, s.x, s.y - 9.0)); // over the stone
                     }
                 }
-                let edge = up && self.dry(world, player.x) && !self.dry(world, player.x + 5.0);
-                if self.slots[0].filled && edge && player.x < self.slots[2].x {
+                let edge = up && self.dry(world, x) && !self.dry(world, x + 5.0);
+                if edge && self.footing_ahead(world, x, 1.0).is_some() {
                     return Some((Hint::Jump, over.0, over.1));
                 }
-                if self.kite.state == KiteState::Caught && (player.x - self.pine_xy.0).abs() < 70.0 && up && player.idle > 0.8 {
+                if self.kite.state == KiteState::Caught && (x - self.pine_xy.0).abs() < 70.0 && up && player.idle > 0.8 {
                     return Some((Hint::Wait, over.0, over.1)); // stay still: lie down
                 }
-                let at_edge = self.look_back.is_some_and(|t| t >= LOOK_BACK) && self.farewell == Farewell::Not;
-                if at_edge && up && player.x < END_X - 40.0 && player.idle > 0.5 {
-                    return Some((Hint::Wait, over.0, over.1));
+                if at_bridge && !bridge_up && up && player.idle > 0.8 && self.returning.is_none() {
+                    return Some((Hint::Wait, over.0, over.1)); // lie down here, and remember
+                }
+                let last = &self.slots[GAPS[1]];
+                if !last.filled && edge && (x - last.x).abs() < 30.0 && player.idle > 1.2 {
+                    return Some((Hint::Toward(-1), over.0, over.1)); // nothing here to fill it with
                 }
                 None
             }
@@ -896,12 +882,12 @@ impl Chapter {
 
     /// Where he remembers the other one, lying at x.
     pub fn echo(&self, x: f64) -> Echo {
-        if !self.slots[0].filled && (x - self.slots[0].x).abs() < 70.0 {
-            Echo::Brook
+        if let Some(&k) = GAPS.iter().find(|&&k| !self.slots[k].filled && (x - self.slots[k].x).abs() < 50.0) {
+            Echo::Brook(k)
         } else if self.kite.state == KiteState::Caught && (x - self.pine_xy.0).abs() < 90.0 {
             Echo::Pine
-        } else if (x - self.cairn_xy.0).abs() < 60.0 {
-            Echo::Cairn
+        } else if x > self.bridge.0 - 50.0 && x < self.bridge.1 + 40.0 {
+            Echo::Bridge
         } else {
             Echo::Beside
         }
@@ -942,16 +928,11 @@ impl Chapter {
                 Pending::PutDown => {
                     let i = self.stones.iter().position(|s| s.at == StoneAt::Held).unwrap();
                     let (fx, fy) = (player.x + dir * 4.0, player.y);
-                    let (to, tx, ty) = if (player.x - self.cairn_xy.0).abs() < 18.0 && self.cairn < CAIRN_MAX {
-                        (Target::Cairn, self.cairn_xy.0, self.cairn_xy.1)
-                    } else if !self.dry(world, player.x + dir * 5.0) {
-                        // at the water's edge he lets it go into the brook
+                    let (to, tx, ty) = if !self.dry(world, player.x + dir * 5.0) {
+                        // at the water's edge: into the gap if there is one, else down on the bank
                         match self.slots.iter().position(|s| !s.filled && (s.x - player.x) * dir > 0.0 && (s.x - player.x).abs() < 26.0) {
                             Some(k) => (Target::Slot(k), self.slots[k].x, self.slots[k].y + 1.0),
-                            None => {
-                                let x = player.x + dir * 12.0;
-                                (Target::Water, x, feet_y(world, x))
-                            }
+                            None => (Target::Ground, player.x, player.y + 1.0),
                         }
                     } else {
                         (Target::Ground, player.x + dir * 5.0, player.y + 1.0)
@@ -972,9 +953,8 @@ impl Chapter {
                 let u = (t / dur).min(1.0);
                 s.x = fx + (tx - fx) * u;
                 s.y = fy + (ty - fy) * u;
-                let lift = if short { 2.0 } else if to == Target::Cairn { 14.0 } else { 9.0 };
-                let z0 = if to == Target::Cairn { 5.0 } else { 4.0 };
-                s.z = z0 * (1.0 - u) + lift * (u * std::f64::consts::PI).sin();
+                let lift = if short { 2.0 } else { 9.0 };
+                s.z = 4.0 * (1.0 - u) + lift * (u * std::f64::consts::PI).sin();
                 s.at = StoneAt::Thrown { t, fx, fy, to, tx, ty };
                 if u >= 1.0 {
                     s.z = 0.0;
@@ -990,18 +970,19 @@ impl Chapter {
                             s.at = StoneAt::Gone;
                             flecks.burst_cols(tx, ty, water_cols(world, tx, ty), 16, 0.9);
                         }
-                        Target::Water => {
-                            self.sounds.push(crate::sound::Sfx::Splash);
-                            s.at = StoneAt::Gone;
-                            flecks.burst_cols(tx, ty, water_cols(world, tx, ty), 18, 1.0);
-                        }
-                        Target::Cairn => {
-                            self.sounds.push(crate::sound::Sfx::Stone);
-                            self.cairn += 1;
-                            s.at = StoneAt::Gone;
-                        }
                     }
                 }
+            }
+        }
+        // a stone left on the bridge goes into the water with it, and the stream
+        // brings it back to where it lay
+        for i in 0..self.stones.len() {
+            let (x, y) = (self.stones[i].x, self.stones[i].y);
+            if self.stones[i].at == StoneAt::Ground && !self.dry(world, x) {
+                flecks.burst_cols(x, y, water_cols(world, x, y), 16, 1.0);
+                self.sounds.push(crate::sound::Sfx::Splash);
+                let s = &mut self.stones[i];
+                (s.x, s.y) = s.home;
             }
         }
     }
@@ -1084,9 +1065,9 @@ impl Chapter {
     }
 }
 
-/// The most he can remember at x: all of it on the hilltop, a little by the forest.
+/// The most he can remember at x: all of it on the hilltop, less by the forest.
 fn memory_cap(x: f64) -> f64 {
-    1.0 - 0.75 * smoothstep(0.0, CAIRN_X, x) - 0.25 * smoothstep(CAIRN_X, END_X, x)
+    1.0 - 0.6 * smoothstep(0.0, END_X, x)
 }
 
 /// Splash colours for water at (x, y): bright in the sun, cool in the shade.
@@ -1095,5 +1076,28 @@ pub fn water_cols(world: &World, x: f64, y: f64) -> [Rgb; 3] {
         [P::Y2, P::FLOWER, P::MIST]
     } else {
         [P::MIST, P::FLOWER, P::M1]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The crossings are where the chapter needs them: stones on dry ground before
+    /// their brooks, the gaps too wide to jump, the deep stream too wide to jump.
+    #[test]
+    fn layout() {
+        let world = World::shaped(SEED, shape(SEED));
+        let player = start_player(&world);
+        let ch = Chapter::new(&world, &player);
+        let (b1, _) = crossing(&world, STREAM_X);
+        let (ba, bb) = ch.bridge;
+        let (c1, c2) = crossing(&world, BROOK2_X);
+        println!("brook {b1:.1}, bridge {ba:.1}..{bb:.1}, last brook {c1:.1}..{c2:.1}");
+        assert!(START_STONE < b1 - 10.0 && ch.ground(&world, START_STONE));
+        assert!(BRIDGE_STONE < ba - 8.0 && BRIDGE_STONE > ba - 30.0 && ch.ground(&world, BRIDGE_STONE));
+        assert!(bb - ba > HOP_REACH + 10.0, "the deep stream must be too wide to jump");
+        assert!(bb + 40.0 < ch.slots[GAPS[1]].x - 50.0, "bridge and last brook memories overlap");
+        assert!(c2 < END_X - 40.0);
     }
 }

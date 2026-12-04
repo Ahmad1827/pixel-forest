@@ -14,8 +14,8 @@ use crate::chapter::{self, Act, Chapter, Hint, KiteState, StoneAt, BESIDE};
 use crate::fx::{Flecks, Motes, Seeds, Tufts};
 use crate::lighting::{self, bayer, ihash, Lighting};
 use crate::palette::{self as P, Rgb};
-use crate::player::{EventKind, Player};
-use crate::sprites::{self, lit_index, BoyFrames, Pose, TreeKey, TuftKey, ADULT_POSES, CAIRN_MAX, LIGHTS, POSES};
+use crate::player::{EventKind, Player, FOOT_Y};
+use crate::sprites::{self, lit_index, BoyFrames, Pose, TreeKey, TuftKey, ADULT_POSES, LIGHTS, POSES};
 use crate::world::{Camera, World, VIEW_H, VIEW_W};
 
 pub const CW: i32 = lighting::W;
@@ -42,7 +42,6 @@ pub enum Sprite {
 pub enum Prop {
     Rock,
     StepStone,
-    Cairn(usize),
     /// leaning -1, 0, 1; worn (years later)
     Kite(i32, bool),
     KiteFlat,
@@ -111,9 +110,6 @@ fn build_props() -> HashMap<Prop, Canvas> {
     let mut m = HashMap::new();
     m.insert(Prop::Rock, sprites::rock(5, 3));
     m.insert(Prop::StepStone, sprites::stepping_stone());
-    for n in 0..=CAIRN_MAX {
-        m.insert(Prop::Cairn(n), sprites::cairn(n));
-    }
     for tilt in -1..=1 {
         for worn in [false, true] {
             m.insert(Prop::Kite(tilt, worn), sprites::kite(tilt, worn));
@@ -293,6 +289,56 @@ impl Game {
         }
     }
 
+    /// The old footbridge over the deep stream: its posts broken off short on both
+    /// banks, and while he remembers it the deck between them, dithered in and out
+    /// with the memory.
+    fn draw_bridge(&self, d: &mut Vec<Draw>, to_screen: &dyn Fn(f64, f64) -> (i32, i32), s: i32) {
+        let ch = &self.chapter;
+        let (a, b) = ch.bridge;
+        let (x0, x1) = (a.floor() as i64 - 3, b.ceil() as i64 + 3);
+        let feet = |x: f64| (self.world.path_y(x) + FOOT_Y).round();
+        let dot = |d: &mut Vec<Draw>, x: f64, y: f64, col: Rgb| {
+            let (sx, sy) = to_screen(x, y);
+            d.push(Draw::Rect { x: sx, y: sy, w: s, h: s, col });
+        };
+        let level = if ch.bridge_up() { ch.ghost_level() } else { 0 };
+        if level > 0 {
+            let frac = level as f32 / sprites::GHOST_LEVELS as f32;
+            for xi in x0..=x1 {
+                let x = xi as f64;
+                let y = feet(x);
+                let lit = self.world.sun(x, y) > 0.35;
+                let seam = xi.rem_euclid(4) == 0;
+                for dy in -3..=2i64 {
+                    if bayer(xi, y as i64 + dy) >= frac {
+                        continue;
+                    }
+                    let col = if dy == 2 {
+                        P::COAT_R[4] // the shadowed edge
+                    } else if seam {
+                        P::COAT_R[3]
+                    } else if dy == -3 {
+                        P::COAT_R[if lit { 0 } else { 1 }]
+                    } else {
+                        P::COAT_R[if lit { 1 } else { 2 }]
+                    };
+                    dot(d, x, y + dy as f64, col);
+                }
+            }
+        }
+        // the posts, one each side of the path at both ends, broken off short
+        for x in [x0, x1] {
+            let y = feet(x as f64);
+            for (side, h) in [(-4.0, 4), (3.0, 3)] {
+                for k in 0..h {
+                    let yy = y + side - k as f64;
+                    dot(d, x as f64, yy, if k == h - 1 { P::COAT_R[2] } else { P::COAT_R[3] });
+                    dot(d, x as f64 + 1.0, yy, P::COAT_R[4]);
+                }
+            }
+        }
+    }
+
     /// The brook, painted over the baked ground: dark water that keeps the light and
     /// shadow of the ground under it, bright banks on the sunny side, and glints
     /// running downstream.
@@ -435,9 +481,7 @@ impl Game {
                 }
             }
         }
-        let (cx_, cy_) = ch.cairn_xy;
-        let (sx, sy) = to_screen(cx_ - 5.0, cy_ - 21.0);
-        d.push(big(self, Sprite::Prop(Prop::Cairn(ch.cairn)), sx, sy));
+        self.draw_bridge(&mut d, &to_screen, s);
         for (i, st) in ch.stones.iter().enumerate() {
             if st.at == StoneAt::Ground {
                 let (sx, sy) = to_screen(st.x - 2.0, st.y - 2.0);
