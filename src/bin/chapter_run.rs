@@ -20,11 +20,22 @@ fn main() {
     let mut frames = 0;
     let bench = std::env::var("PF_BENCH").as_deref() == Ok("1");
     let (mut total, mut worst) = (0.0f64, 0.0f64);
-    while !game.chapter.ended && game.t < 420.0 {
+    // PF_DUMP=from:to:every (seconds) also writes frames in that span to shots/dump_*.png
+    let dump: Option<Vec<f64>> = std::env::var("PF_DUMP").ok().map(|v| v.split(':').filter_map(|n| n.parse().ok()).collect());
+    let mut next_dump = dump.as_ref().map_or(f64::MAX, |d| d[0]);
+    // PF_ON=1 plays on from the meadow into the wood
+    let on = std::env::var("PF_ON").as_deref() == Ok("1");
+    let mut num_was = num;
+    let done = |g: &Game| g.chapter.ended && (!on || g.chapter.num == 2);
+    while !done(&game) && game.t < 600.0 {
         game.t += dt;
         let (dx, jump, act, lie) = pilot.input(&game);
         game.step(dt, dx, jump, act, lie);
         frames += 1;
+        if game.chapter.num != num_was {
+            println!("frame {frames}: chapter {} begins", game.chapter.num);
+            num_was = game.chapter.num;
+        }
         if bench {
             let t0 = std::time::Instant::now();
             game.render_layers();
@@ -33,6 +44,16 @@ fn main() {
             let ms = t0.elapsed().as_secs_f64() * 1000.0;
             total += ms;
             worst = worst.max(ms);
+        }
+        if let Some(d) = &dump {
+            // with PF_DUMP_FRAMES=1 the span is in frames, not seconds
+            let now = if std::env::var("PF_DUMP_FRAMES").is_ok() { frames as f64 } else { game.t };
+            if now >= next_dump && now <= d[1] {
+                game.render_layers();
+                let f = game.compose(ww, wh);
+                game.paint(&f, ww, wh).save_png(&format!("shots/dump_{:07.2}.png", game.t));
+                next_dump += d[2];
+            }
         }
         if let Some(name) = pilot.shot.take() {
             game.render_layers();
@@ -47,5 +68,5 @@ fn main() {
     for l in &pilot.log {
         println!("{l}");
     }
-    println!("{} after {:.1}s ({frames} frames), x {:.1}", if game.chapter.ended { "ended" } else { "STUCK" }, game.t, game.player.x);
+    println!("{} after {:.1}s ({frames} frames), x {:.1}", if done(&game) { "ended" } else { "STUCK" }, game.t, game.player.x);
 }
