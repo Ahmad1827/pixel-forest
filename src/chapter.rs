@@ -328,6 +328,8 @@ pub enum Hint {
 pub enum Target {
     Ground,
     Slot(usize),
+    /// on top of a boulder (in the wood)
+    Boulder(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -335,7 +337,8 @@ pub enum StoneAt {
     Ground,
     Held,
     /// in the air from (x, y) to the target, t seconds in
-    Thrown { t: f64, fx: f64, fy: f64, to: Target, tx: f64, ty: f64 },
+    /// in the air from (x, y), z high, to the target, t seconds in
+    Thrown { t: f64, fx: f64, fy: f64, fz: f64, to: Target, tx: f64, ty: f64 },
     Gone,
 }
 
@@ -346,6 +349,8 @@ pub struct Stone {
     pub at: StoneAt,
     /// where it lay at first: a stone lost in the water turns up there again
     pub(crate) home: (f64, f64),
+    /// set on top of this boulder (in the wood); z is then its height
+    pub on: Option<usize>,
 }
 
 /// A stepping stone place in a brook.
@@ -356,6 +361,8 @@ pub struct Slot {
 }
 
 const THROW_TIME: f64 = 0.42;
+/// From the water's edge a stone goes into a gap this far out, at most.
+pub const PUT_REACH: f64 = 30.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Pending {
@@ -466,7 +473,7 @@ impl Chapter {
             .iter()
             .map(|&x| {
                 let y = feet_y(world, x) + 1.0;
-                Stone { x, y, z: 0.0, at: StoneAt::Ground, home: (x, y) }
+                Stone { x, y, z: 0.0, at: StoneAt::Ground, home: (x, y), on: None }
             })
             .collect();
         let pine = world.shape.as_ref().unwrap().extra_trees[0];
@@ -537,7 +544,7 @@ impl Chapter {
 
     /// Solid ground at x without the remembered bridge: dry land, or a stepping stone.
     fn ground(&self, world: &World, x: f64) -> bool {
-        world.water(x, feet_y(world, x)) <= 0.0 || self.slots.iter().any(|s| s.filled && (x - s.x).abs() <= 3.5)
+        world.water(x, feet_y(world, x)) <= 0.0 || self.slots.iter().any(|s| s.filled && (x - s.x).abs() <= 3.5) || self.sunk_at(x)
     }
 
     /// Whether the footbridge is there now: while he remembers it clearly enough.
@@ -550,27 +557,14 @@ impl Chapter {
     pub fn dry(&self, world: &World, x: f64) -> bool {
         self.ground(world, x)
             || self.bridge_up() && x > self.bridge.0 - 3.0 && x < self.bridge.1 + 3.0
-            || self.remembered_slot().is_some_and(|k| (x - self.slots[k].x).abs() <= 3.5)
     }
 
-    /// Whether he can lie down where he is: on the ground, not on a stepping stone out
-    /// in the water, a stone or a trunk.
+    /// Whether he can lie down where he is: on the ground (or a boulder sunk level with
+    /// the bank), not on a stepping stone out in the water, a stone or a trunk.
     pub fn can_lie(&self, world: &World, player: &Player) -> bool {
-        player.z < 0.5 && world.water(player.x, feet_y(world, player.x)) <= 0.0
+        player.z < 0.5 && (world.water(player.x, feet_y(world, player.x)) <= 0.0 || self.sunk_at(player.x))
     }
 
-    /// In the wood a missing stepping stone comes back while he remembers it.
-    pub fn remembered_slot(&self) -> Option<usize> {
-        match self.anchor {
-            Some(Anchor { echo: Echo::Brook(k), .. }) if self.num == 2 && self.ghost_level() > 0 => Some(k),
-            _ => None,
-        }
-    }
-
-    /// A stepping stone is under foot at slot k: really, or remembered.
-    pub fn slot_solid(&self, k: usize) -> bool {
-        self.slots[k].filled || self.remembered_slot() == Some(k)
-    }
 
     /// Footing across the water within reach of a hop from x toward dir: a stepping
     /// stone's middle, or a little way onto the far bank.
@@ -586,7 +580,7 @@ impl Chapter {
         while s <= HOP_REACH {
             let p = x + dir * s;
             if self.dry(world, p) {
-                let to = match (0..self.slots.len()).find(|&k| self.slot_solid(k) && (self.slots[k].x - p).abs() <= 3.5) {
+                let to = match (0..self.slots.len()).find(|&k| self.slots[k].filled && (self.slots[k].x - p).abs() <= 3.5) {
                     Some(k) => self.slots[k].x,
                     None => p + dir * 3.0,
                 };
@@ -599,7 +593,7 @@ impl Chapter {
 
     /// At take-off beside a brook, aim the hop at the next footing, if one is in reach.
     fn aim(&self, player: &mut Player, world: &World) {
-        if self.num == 2 && self.aim_at_log(player) {
+        if self.num == 2 && (self.aim_at_log(player) || self.aim_at_boulder(player)) {
             return;
         }
         if let Some((x0, x1, h)) = self.back() {
@@ -984,7 +978,6 @@ impl Chapter {
         }
         let watch = match self.anchor.map(|a| a.echo) {
             Some(Echo::Bridge) => WATCH_BRIDGE,
-            Some(Echo::Brook(_)) if self.num == 2 => crate::wood::WATCH_STONE,
             _ => WATCH,
         };
         let down = if lying && far {
@@ -1170,7 +1163,8 @@ impl Chapter {
     fn handle_stones(&mut self, dt: f64, act: bool, lie: bool, player: &mut Player, world: &World, flecks: &mut Flecks) {
         let on_ground = player.jump.is_none() && self.returning.is_none() && matches!(player.state, State::Standing | State::Walking);
         let dir = if player.facing_right { 1.0 } else { -1.0 };
-        let on_ground = on_ground && player.z < crate::wood::STONE_H + 1.0; // not up on a trunk
+        // not up on the trunk (a boulder is low enough to reach onto, or stand on)
+        let on_ground = on_ground && player.z < 14.0;
         // the wood's own: the kite, or a stepping stone lifted out of the creek
         let handled = self.num == 2 && act && player.kneel == 0.0 && self.pending == Pending::None && on_ground && self.wood_hands(player, world);
         if !handled && player.kneel == 0.0 && self.pending == Pending::None && on_ground {
@@ -1186,7 +1180,7 @@ impl Chapter {
                     .stones
                     .iter()
                     .enumerate()
-                    .filter(|(_, s)| s.at == StoneAt::Ground && (s.x - player.x).abs() < 9.0)
+                    .filter(|(_, s)| s.at == StoneAt::Ground && (s.x - player.x).abs() < 9.0 && (s.z - player.z).abs() < 13.0)
                     .min_by(|a, b| (a.1.x - player.x).abs().total_cmp(&(b.1.x - player.x).abs()));
                 if let Some((i, s)) = near {
                     player.facing_right = s.x >= player.x;
@@ -1201,6 +1195,7 @@ impl Chapter {
             match self.pending {
                 Pending::PickUp(i) => {
                     self.stones[i].at = StoneAt::Held;
+                    self.stones[i].on = None;
                     player.carrying = true;
                 }
                 Pending::PutDown if self.held_kite => self.drop_kite(player, world),
@@ -1208,20 +1203,23 @@ impl Chapter {
                 Pending::Lift(k) => self.lift_slot(k, player, world),
                 Pending::PutDown => {
                     let i = self.stones.iter().position(|s| s.at == StoneAt::Held).unwrap();
-                    let (fx, fy) = (player.x + dir * 4.0, player.y);
+                    let (fx, fy, fz) = (player.x + dir * 4.0, player.y, player.z + 4.0);
                     let snug = if self.num == 2 { self.against_log(player.x, dir) } else { None };
-                    let (to, tx, ty) = if let Some(sx) = snug {
+                    let boulder = if self.num == 2 { self.onto_boulder(player, dir) } else { None };
+                    let (to, tx, ty) = if let Some((bi, bx)) = boulder {
+                        (Target::Boulder(bi), bx, feet_y(world, bx) + 1.0) // on top of the boulder, to climb higher
+                    } else if let Some(sx) = snug {
                         (Target::Ground, sx, feet_y(world, sx) + 1.0) // set against the trunk, to step up on
                     } else if !self.dry(world, player.x + dir * 5.0) {
                         // at the water's edge: into the gap if there is one, else down on the bank
-                        match self.slots.iter().position(|s| !s.filled && (s.x - player.x) * dir > 0.0 && (s.x - player.x).abs() < 26.0) {
+                        match self.slots.iter().position(|s| !s.filled && (s.x - player.x) * dir > 0.0 && (s.x - player.x).abs() < PUT_REACH) {
                             Some(k) => (Target::Slot(k), self.slots[k].x, self.slots[k].y + 1.0),
                             None => (Target::Ground, player.x, player.y + 1.0),
                         }
                     } else {
                         (Target::Ground, player.x + dir * 5.0, player.y + 1.0)
                     };
-                    self.stones[i].at = StoneAt::Thrown { t: 0.0, fx, fy, to, tx, ty };
+                    self.stones[i].at = StoneAt::Thrown { t: 0.0, fx, fy, fz, to, tx, ty };
                     player.carrying = false;
                 }
                 Pending::None => {}
@@ -1235,20 +1233,27 @@ impl Chapter {
             }
         }
         // stones in the air
+        let tops: Vec<f64> = self.wood.as_ref().map_or(Vec::new(), |w| w.boulders.iter().map(|b| b.h).collect());
         for s in &mut self.stones {
-            if let StoneAt::Thrown { t, fx, fy, to, tx, ty } = s.at {
+            if let StoneAt::Thrown { t, fx, fy, fz, to, tx, ty } = s.at {
                 let t = t + dt;
-                let short = to == Target::Ground;
+                let short = matches!(to, Target::Ground | Target::Boulder(_));
+                let end_z = if let Target::Boulder(b) = to { tops[b] } else { 0.0 };
                 let dur = if short { THROW_TIME * 0.5 } else { THROW_TIME };
                 let u = (t / dur).min(1.0);
                 s.x = fx + (tx - fx) * u;
                 s.y = fy + (ty - fy) * u;
                 let lift = if short { 2.0 } else { 9.0 };
-                s.z = 4.0 * (1.0 - u) + lift * (u * std::f64::consts::PI).sin();
-                s.at = StoneAt::Thrown { t, fx, fy, to, tx, ty };
+                s.z = fz * (1.0 - u) + end_z * u + lift * (u * std::f64::consts::PI).sin();
+                s.at = StoneAt::Thrown { t, fx, fy, fz, to, tx, ty };
                 if u >= 1.0 {
-                    s.z = 0.0;
+                    s.z = end_z;
                     match to {
+                        Target::Boulder(b) => {
+                            s.at = StoneAt::Ground;
+                            s.on = Some(b);
+                            self.sounds.push(crate::sound::Sfx::Stone);
+                        }
                         Target::Ground => {
                             s.at = StoneAt::Ground;
                             self.sounds.push(crate::sound::Sfx::Stone);

@@ -574,9 +574,11 @@ pub enum Pose {
     Reach,
     /// (the other one) down on hands and knees, back flat, for him to climb on
     Stoop,
+    /// leaning into a boulder, both hands on it, pushing
+    Push,
 }
 
-pub const POSES: [Pose; 15] = [
+pub const POSES: [Pose; 16] = [
     Pose::Walk,
     Pose::Stand,
     Pose::Crouch,
@@ -592,6 +594,7 @@ pub const POSES: [Pose; 15] = [
     Pose::HoldWalk,
     Pose::HoldStand,
     Pose::Reach,
+    Pose::Push,
 ];
 /// The poses the other one has.
 pub const ADULT_POSES: [Pose; 7] = [Pose::Walk, Pose::Stand, Pose::Crouch, Pose::Sit, Pose::Recline, Pose::Lie, Pose::Stoop];
@@ -646,6 +649,18 @@ pub fn build_boy() -> Vec<BoyFrames> {
             figure(&BOY, -1, (0, 0, 1, 0), (0, -1, 1, 0), (1, -5), (2, -5), 0),
             figure(&BOY, -1, (0, 0, 1, 0), (0, -1, 1, 0), (2, -5), (1, -5), 0),
         ],
+    );
+    // pushing: crouched a little into it, both hands out in front at chest height,
+    // short heavy steps
+    right.insert(
+        Pose::Push,
+        (0..8)
+            .map(|i| {
+                let dip = if i == 1 || i == 5 { 2 } else { 1 };
+                let (near, far) = (STEP[i], STEP[(i + 4) % 8]);
+                figure(&BOY, dip, near, far, (3, 1), (3, 2), 0)
+            })
+            .collect(),
     );
     lit_set(right)
 }

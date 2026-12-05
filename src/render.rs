@@ -484,6 +484,43 @@ impl Game {
             }
             dot(d, x - (len as f64 * 0.5).round(), top - len as f64 - 1.0, P::COAT_R[1]); // the snapped tip
         }
+        // the boulders: round grey rocks, mossy on top, lit from the upper left; one
+        // pushed into the water sits in it, its top level with the bank
+        for (bi, b) in w.boulders.iter().enumerate() {
+            let (x0, x1) = ((b.x - b.half).round() as i64, (b.x + b.half).round() as i64);
+            for xi in x0..=x1 {
+                let x = xi as f64;
+                let u = ((x - b.x) / b.half).clamp(-1.0, 1.0);
+                let ground = feet(x) + 1.0;
+                let (top, n) = if b.sunk {
+                    (ground, 3) // just its top, and the water round it
+                } else {
+                    let hc = (b.h * (1.0 - u.powi(6)).max(0.0).sqrt()).round().max(2.0);
+                    (ground - hc, hc as i64 + 1)
+                };
+                let sun = lit(x, top);
+                for r in 0..=n {
+                    let y = top + r as f64;
+                    let v = r as f64 / n.max(1) as f64;
+                    let crack = hash(xi.div_euclid(3) + bi as i64 * 7, r / 2, 98) < 0.12 && r > 1;
+                    let col = if r == 0 {
+                        if hash(xi, bi as i64, 99) < 0.6 { P::MOSS_R[if sun { 1 } else { 2 }] } else { P::STONE_R[if sun { 0 } else { 1 }] }
+                    } else if v > 0.85 && !b.sunk {
+                        P::BG0 // where it sits on the ground
+                    } else if crack {
+                        P::STONE_R[4]
+                    } else {
+                        // lighter on the sunny left, darker down and to the right
+                        let k = (1.0 + v * 2.0 + u * 0.8 + if sun { 0.0 } else { 0.7 }).round().clamp(0.0, 4.0);
+                        P::STONE_R[k as usize]
+                    };
+                    dot(d, x, y, col);
+                }
+                if b.sunk && (xi == x0 || xi == x1) {
+                    dot(d, x + if xi == x0 { -1.0 } else { 1.0 }, ground + 1.0, P::MIST); // the water round it
+                }
+            }
+        }
         // the kite, set down in the leaves
         let k = &ch.kite;
         let laid = k.state == KiteState::Dropped && k.moving.is_none();
@@ -705,18 +742,10 @@ impl Game {
             let c = self.sprite(Sprite::Prop(Prop::KiteShadow));
             d.push(Draw::Sprite { sprite: Sprite::Prop(Prop::KiteShadow), x: sx, y: sy, w: c.w * s, h: c.h * s, alpha: a });
         }
-        let remembered = ch.remembered_slot();
         for (i, sl) in ch.slots.iter().enumerate() {
-            if sl.filled || remembered == Some(i) {
+            if sl.filled {
                 let (sx, sy) = to_screen(sl.x - 3.0, sl.y - 1.0);
-                let mut stone = big(self, Sprite::Prop(Prop::StepStone), sx, sy);
-                if !sl.filled {
-                    // there again only while he remembers it
-                    if let Draw::Sprite { alpha, .. } = &mut stone {
-                        *alpha = (255.0 * ch.ghost_level() as f64 / sprites::GHOST_LEVELS as f64) as u8;
-                    }
-                }
-                d.push(stone);
+                d.push(big(self, Sprite::Prop(Prop::StepStone), sx, sy));
                 // the brook breaking round it
                 let ph = ((t * 3.0 + i as f64 * 1.7) as i64).rem_euclid(3);
                 px(P::MIST)(&mut d, to_screen(sl.x - 4.0 - (ph == 0) as i32 as f64, sl.y + 2.0));
@@ -733,7 +762,8 @@ impl Game {
         }
         for (i, st) in ch.stones.iter().enumerate() {
             if st.at == StoneAt::Ground {
-                let (sx, sy) = to_screen(st.x - 2.0, st.y - 2.0);
+                // (on top of a boulder, as high up as it is)
+                let (sx, sy) = to_screen(st.x - 2.0, st.y - st.z - 2.0);
                 d.push(big(self, Sprite::Prop(Prop::Rock), sx, sy));
                 // a glint now and then when he comes near: something could be done with it
                 let near = (st.x - self.player.x).abs() < 40.0 && !self.player.carrying;

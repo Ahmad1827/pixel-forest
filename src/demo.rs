@@ -39,20 +39,21 @@ enum Step {
 enum Wood {
     Arrive,
     ToTheCreek,
-    RememberFirst,
-    WrongWay,
-    WadeOut,
+    PushItIn,
     FetchStone,
-    FillFirstGap,
-    RememberSecond,
+    CarryOut,
     CrossCreek,
     ToTrunk,
     BackForAStone,
-    CarryToTrunk,
+    CarryToBoulder,
     Climb,
     ToTheString,
     OffTheTrunk,
     IntoTheDark,
+    SetTheLightDown,
+    PushInTheLight,
+    FetchTheLight,
+    ToTheStream,
     TryTheStream,
     CallTheWind,
     FlyIt,
@@ -70,6 +71,9 @@ pub struct Autopilot {
     wood: Wood,
     /// under the kite in the pine, he has tried a jump from the ground
     tried: bool,
+    /// pushing in the dark: where the boulder was, and how long it has not moved
+    bx: f64,
+    still: f64,
     since: f64,
     last_t: f64,
     seen: Vec<&'static str>,
@@ -85,7 +89,7 @@ impl Default for Autopilot {
 
 impl Autopilot {
     pub fn new() -> Self {
-        Autopilot { step: Step::Past, wood: Wood::Arrive, tried: false, since: 0.0, last_t: 0.0, seen: Vec::new(), shot: None, log: Vec::new() }
+        Autopilot { step: Step::Past, wood: Wood::Arrive, tried: false, bx: 0.0, still: 0.0, since: 0.0, last_t: 0.0, seen: Vec::new(), shot: None, log: Vec::new() }
     }
 
     fn to(&mut self, s: Wood, t: f64) {
@@ -94,7 +98,7 @@ impl Autopilot {
         self.since = 0.0;
     }
 
-    /// The wood, played through: including the wrong order at the creek first.
+    /// The wood, played through.
     fn steer_wood(&mut self, g: &Game) -> (i32, bool, bool) {
         use crate::chapter::StoneAt;
         use crate::wood::{CREEK_GAPS, HANG_X};
@@ -122,65 +126,54 @@ impl Autopilot {
                 (0, false, false)
             }
             Wood::ToTheCreek => {
+                // past the boulder (a hop over it), to the water: too far to the stones
                 if edge && p.x > w.creek.0 - 8.0 {
                     self.snap("w01_the_creek");
-                    self.to(Wood::RememberFirst, t);
+                    self.to(Wood::PushItIn, t);
                     return (0, false, false);
+                }
+                let b = w.boulders[0];
+                let at_it = p.x > b.x - b.half - 6.0 && p.x < b.x && grounded;
+                (1, at_it && self.since > 0.3, false)
+            }
+            Wood::PushItIn => {
+                // back round behind the boulder, and push it over the edge
+                let b = w.boulders[0];
+                if b.sunk {
+                    self.snap("w02_the_boulder_goes_in");
+                    self.to(Wood::FetchStone, t);
+                    return (0, false, false);
+                }
+                if p.x > b.x {
+                    let at_it = p.x < b.x + b.half + 6.0 && grounded;
+                    return (-1, at_it, false); // back over it
+                }
+                if p.pushing {
+                    self.snap("w03_pushing");
                 }
                 (1, false, false)
             }
-            Wood::RememberFirst => {
-                // the wrong way round: remembering first brings back the near gap's stone
-                if ch.remembered_slot().is_some() && ch.memory > 0.7 {
-                    self.snap("w02_a_stone_remembered");
-                    self.to(Wood::WrongWay, t);
-                }
-                (0, false, false)
-            }
-            Wood::WrongWay => {
-                if p.wade > 0.0 {
-                    self.to(Wood::WadeOut, t);
-                    return (0, false, false);
-                }
-                if p.x > w.creek.0 + 5.0 && p.jump == Some(crate::player::Jump::Air) {
-                    self.snap("w03_hopping");
-                }
-                // across as far as it goes, then a running jump at the second gap
-                let ahead = ch.footing_ahead(&g.world, p.x, 1.0).is_some();
-                (1, edge && (ahead || p.x > w.creek.0 + 10.0), false)
-            }
-            Wood::WadeOut => {
-                if p.wade == 0.0 && self.since > 1.0 && ch.memory == 0.0 {
-                    self.to(Wood::FetchStone, t);
-                }
-                (0, false, false)
-            }
             Wood::FetchStone => {
                 if p.carrying {
-                    self.to(Wood::FillFirstGap, t);
+                    self.to(Wood::CarryOut, t);
                     return (0, false, false);
                 }
                 let sx = ch.stones.iter().find(|s| s.at == StoneAt::Ground).map_or(p.x, |s| s.x);
                 let dx = toward(sx - 3.0);
                 (dx, false, dx == 0 && grounded && self.since > 0.5)
             }
-            Wood::FillFirstGap => {
+            Wood::CarryOut => {
+                // out along the sunk boulder, and the stone into the next gap
                 if ch.slots[CREEK_GAPS[0]].filled {
-                    self.snap("w05_the_first_gap_filled");
-                    self.to(Wood::RememberSecond, t);
+                    self.snap("w05_the_gap_filled");
+                    self.to(Wood::CrossCreek, t);
                     return (0, false, false);
                 }
-                if edge && p.carrying {
+                if edge && p.carrying && p.x > w.creek.0 && p.vx.abs() < 1.0 {
+                    self.snap("w04_out_on_the_boulder");
                     return (0, false, true);
                 }
                 (1, false, false)
-            }
-            Wood::RememberSecond => {
-                if ch.remembered_slot() == Some(CREEK_GAPS[1]) && ch.memory > 0.7 {
-                    self.snap("w06_the_second_remembered");
-                    self.to(Wood::CrossCreek, t);
-                }
-                (0, false, false)
             }
             Wood::CrossCreek => {
                 if p.x > w.creek.1 + 8.0 {
@@ -192,17 +185,17 @@ impl Autopilot {
                 (1, edge, false)
             }
             Wood::ToTrunk => {
-                if p.x > trunk.x0 - 6.0 {
-                    if self.since > 1.0 && self.since < 1.2 {
-                        return (1, true, false); // a jump at it: too high
-                    }
-                    if self.since > 2.0 {
+                // the second boulder is on the way: he pushes it along, up to the trunk
+                let b = w.boulders[1];
+                if p.pushing {
+                    self.snap("w06_pushing_it_to_the_trunk");
+                }
+                if b.x + b.half > trunk.x0 - 0.5 && p.x < b.x {
+                    if self.since > 1.0 {
                         self.snap("w07_too_high");
-                    }
-                    if self.since > 4.0 {
                         self.to(Wood::BackForAStone, t);
                     }
-                    return (if self.since < 1.0 { 1 } else { 0 }, false, false);
+                    return (0, false, false);
                 }
                 self.since = 0.0;
                 (1, false, false)
@@ -210,7 +203,7 @@ impl Autopilot {
             Wood::BackForAStone => {
                 if p.carrying {
                     self.snap("w08_a_stone_out_of_the_creek");
-                    self.to(Wood::CarryToTrunk, t);
+                    self.to(Wood::CarryToBoulder, t);
                     return (0, false, false);
                 }
                 // to the bank, facing the water, and lift the last stepping stone out
@@ -219,13 +212,14 @@ impl Autopilot {
                 }
                 (0, false, grounded && self.since > 0.5)
             }
-            Wood::CarryToTrunk => {
+            Wood::CarryToBoulder => {
+                let b = w.boulders[1];
                 if !p.carrying && p.kneel == 0.0 {
-                    self.snap("w09_a_step");
+                    self.snap("w09_a_stone_on_the_boulder");
                     self.to(Wood::Climb, t);
                     return (0, false, false);
                 }
-                if p.x > trunk.x0 - 9.0 && p.vx.abs() < 1.0 {
+                if p.x > b.x - b.half - 8.0 && p.vx.abs() < 1.0 {
                     return (0, false, grounded);
                 }
                 (1, false, false)
@@ -236,8 +230,15 @@ impl Autopilot {
                     self.to(Wood::ToTheString, t);
                     return (0, false, false);
                 }
-                let on_stone = p.z > 2.0 && p.z < 4.0;
-                (1, on_stone && grounded && self.since > 0.8, false)
+                // up onto the boulder, onto the stone on it, and up onto the trunk
+                let b = w.boulders[1];
+                let ready = grounded && p.clamber == 0.0 && self.since > 0.6;
+                if p.z < 1.0 {
+                    let at_it = p.x > b.x - b.half - 8.0;
+                    return (1, at_it && ready, false);
+                }
+                let on_stone = p.z > b.h + 2.0;
+                (1, on_stone && ready, false)
             }
             Wood::ToTheString => {
                 if ch.held_kite {
@@ -257,10 +258,59 @@ impl Autopilot {
                 (if self.since > 3.0 { 1 } else { 0 }, false, false)
             }
             Wood::IntoTheDark => {
-                if p.x > w.dark.0 + 50.0 {
+                // on into the dark with the kite, to the boulder across the path
+                let b = w.boulders[2];
+                if p.x > w.dark.0 + 30.0 {
                     self.snap("w12_the_kite_is_the_light");
                 }
+                if b.sunk {
+                    self.to(Wood::ToTheStream, t);
+                    return (0, false, false);
+                }
+                if ch.held_kite && p.x > b.x - b.half - 2.0 && p.vx.abs() < 1.0 {
+                    self.snap("w13_a_boulder_in_the_dark");
+                    self.to(Wood::SetTheLightDown, t);
+                    return (0, false, false);
+                }
+                (1, false, false)
+            }
+            Wood::SetTheLightDown => {
+                if !ch.held_kite && p.kneel == 0.0 {
+                    self.to(Wood::PushInTheLight, t);
+                    return (0, false, false);
+                }
+                (0, false, grounded && self.since > 0.4)
+            }
+            Wood::PushInTheLight => {
+                // as far as the kite's light reaches
+                let b = w.boulders[2];
+                if p.pushing && self.since > 0.5 {
+                    self.snap("w14_pushing_in_the_light");
+                }
+                // (the boulder has not moved for a while: as far as the light goes)
+                self.still = if (b.x - self.bx).abs() < 1e-6 { self.still + 1.0 / 60.0 } else { 0.0 };
+                self.bx = b.x;
+                if b.sunk || self.since > 1.0 && self.still > 0.6 {
+                    self.to(Wood::FetchTheLight, t);
+                    return (0, false, false);
+                }
+                (1, false, false)
+            }
+            Wood::FetchTheLight => {
+                if ch.held_kite {
+                    self.to(Wood::IntoTheDark, t);
+                    return (0, false, false);
+                }
+                let dx = toward(ch.kite.x);
+                (dx, false, dx == 0 && grounded && p.kneel == 0.0 && self.since > 0.3)
+            }
+            Wood::ToTheStream => {
+                if !ch.held_kite {
+                    let dx = toward(ch.kite.x);
+                    return (dx, false, dx == 0 && grounded && p.kneel == 0.0);
+                }
                 if edge && p.x > w.stream.0 - 8.0 {
+                    self.snap("w15_the_boulder_in_the_stream");
                     self.to(Wood::TryTheStream, t);
                     return (0, true, false); // a jump: not with his arms full
                 }
@@ -381,7 +431,7 @@ impl Autopilot {
         let (dx, jump, act) = if wood { self.steer_wood(g) } else { self.steer(g) };
         let p = &g.player;
         let rests = if wood {
-            matches!(self.wood, Wood::RememberFirst | Wood::RememberSecond | Wood::CallTheWind)
+            matches!(self.wood, Wood::CallTheWind)
         } else {
             matches!(
                 self.step,
