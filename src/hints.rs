@@ -11,8 +11,9 @@ use crate::player::{Player, State};
 use crate::wood::{CREEK_GAPS, HANG_X, WINDY};
 use crate::world::World;
 
-/// Standing about this long away from the next thing to do, an arrow shows the way.
-const STUCK: f64 = 2.0;
+/// Getting nowhere this long (standing about, or walking into a bank or the water)
+/// away from the next thing to do, an arrow shows the way.
+const STUCK: f64 = 1.5;
 
 /// A hint to draw: the picture, where (over his head), and what it is about.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -98,7 +99,8 @@ impl Chapter {
         }
         let s = step?;
         if here {
-            if player.idle < s.wait {
+            self.guiding.set(None);
+            if self.stalled < s.wait {
                 return None;
             }
             return match s.face {
@@ -106,9 +108,14 @@ impl Chapter {
                 _ => cue(s.hint, s.mark),
             };
         }
-        if player.idle > STUCK {
+        // once shown, the way stays shown until he is there (or there is somewhere else to be)
+        let same = |g: (f64, f64)| (g.0 - s.from).abs() < 4.0 && (g.1 - s.to).abs() < 4.0
+            || g.0 == f64::NEG_INFINITY && s.from == f64::NEG_INFINITY;
+        if self.stalled > STUCK || self.guiding.get().is_some_and(same) {
+            self.guiding.set(Some((s.from, s.to)));
             return cue(Hint::Toward(if x < s.from { 1 } else { -1 }), s.mark);
         }
+        self.guiding.set(None);
         None
     }
 
@@ -154,7 +161,7 @@ impl Chapter {
         // the kite in the pine: lie down nearby and keep still, and the wind comes
         if self.kite.state == KiteState::Caught {
             let px = self.pine_xy.0;
-            return Some(Step::at(Hint::Rest, px - 60.0, px + 60.0).wait(0.4));
+            return Some(Step::at(Hint::Rest, px - 60.0, px + 60.0));
         }
 
         if !last_open {
@@ -192,6 +199,8 @@ impl Chapter {
         let k = &self.kite;
         let (g0, g1) = (CREEK_GAPS[0], CREEK_GAPS[1]);
         let slot_mark = |i: usize| (self.slots[i].x, self.slots[i].y - 4.0);
+        // over the creek: past its last stepping stone (the bank's edge is not exact)
+        let over_creek = x > self.slots[3].x + 3.0;
 
         // a stone in his arms: into the creek, or against the trunk
         if player.carrying && !self.held_kite {
@@ -199,7 +208,7 @@ impl Chapter {
                 let (mx, my) = slot_mark(g0);
                 return Some(Step::at(Hint::Put, w.creek.0 - 5.0, w.creek.0).face(1).mark(mx, my));
             }
-            if x > w.creek.1 {
+            if over_creek {
                 let face = w.trunk.x0;
                 let my = feet_y(world, face - 3.0) - 4.0;
                 return Some(Step::at(Hint::Put, face - 11.0, face).face(1).mark(face - 3.0, my));
@@ -233,7 +242,7 @@ impl Chapter {
         }
 
         // this side of the creek, or out on its stones
-        if x < w.creek.1 {
+        if !over_creek {
             if !self.slots[g0].filled {
                 // the real stone goes in the first gap; remembering it there is no use
                 let s = self.stones.iter().find(|s| s.at == StoneAt::Ground)?;
@@ -262,13 +271,13 @@ impl Chapter {
             return Some(Step::onward(1));
         }
         // no loose stones over here: lift the last stepping stone out of the creek
-        if let Some(s) = self.stones.iter().find(|s| s.at == StoneAt::Ground && s.x > w.creek.1) {
+        if let Some(s) = self.stones.iter().find(|s| s.at == StoneAt::Ground && s.x > self.slots[3].x + 3.0) {
             return Some(take(s.x, s.y));
         }
         let b = &self.slots[3];
         if b.filled {
             let (mx, my) = slot_mark(3);
-            return Some(Step::at(Hint::Take, w.creek.1, b.x + 15.0).face(-1).mark(mx, my).no_hop());
+            return Some(Step::at(Hint::Take, b.x + 3.0, b.x + 15.0).face(-1).mark(mx, my).no_hop());
         }
         None
     }
@@ -294,11 +303,42 @@ mod tests {
         let mut p = Player::standing(x, world);
         p.facing_right = true;
         p.idle = idle;
+        ch.stalled = idle;
         (ch, p)
     }
 
     fn hint(ch: &Chapter, world: &World, p: &Player) -> Option<Hint> {
         ch.hint(world, p).map(|c| c.hint)
+    }
+
+    /// The opening: after the kite goes up, walking into the edge of the hilltop, the
+    /// other one sits down and he is told to go over and lie down beside them.
+    #[test]
+    fn opening_wall() {
+        let mut g = crate::render::Game::new(SEED, 1);
+        let dt = 1.0 / 60.0;
+        while !g.chapter.kite_up && g.t < 60.0 {
+            g.t += dt;
+            g.step(dt, -1, false, false, false); // up the hill with them
+        }
+        assert!(g.chapter.kite_up);
+        let mut told = None;
+        for _ in 0..(4.0 / dt) as usize {
+            g.t += dt;
+            g.step(dt, 1, false, false, false); // and on into the right edge, holding on
+            if let Some(c) = g.chapter.hint(&g.world, &g.player) {
+                told = Some(c.hint);
+            }
+        }
+        assert!(g.chapter.resting, "they sit down when he walks into the edge");
+        assert!(matches!(told, Some(Hint::Rest | Hint::Toward(-1))), "{told:?}");
+        // and at the water's edge, holding the key into it, the way to the stone shows
+        let world = world();
+        let edge = crossing(&world, STREAM_X).0;
+        let (mut ch, mut p) = at(1, &world, edge - 1.0, 0.0);
+        p.state = State::Walking;
+        ch.stalled = 2.0;
+        assert_eq!(hint(&ch, &world, &p), Some(Hint::Toward(-1)));
     }
 
     #[test]

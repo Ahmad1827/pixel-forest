@@ -99,7 +99,7 @@ const LEAD: f64 = 42.0;
 /// After this much walking about with the kite (or this long after it went up), the
 /// other one stops, sits down in the grass and lies back, and waits for him.
 const PLAYED: f64 = 4.0;
-const REST_BY: f64 = 16.0;
+const REST_BY: f64 = 9.0;
 /// How close he has to lie to them.
 const NEAR: f64 = 26.0;
 /// Seconds lying there together before the picture goes dark.
@@ -362,6 +362,11 @@ pub struct Chapter {
     pub(crate) lie_after: bool,
     pub(crate) returning: Option<f64>, // walking back out of the water to this x
     pub(crate) last_dry: f64,
+    /// seconds he has been up but not getting anywhere: standing about, or walking
+    /// into a bank, a wall or the water's edge
+    pub(crate) stalled: f64,
+    /// the place an arrow is showing him the way to: it stays until he gets there
+    pub(crate) guiding: std::cell::Cell<Option<(f64, f64)>>,
     /// 0 clear .. 1 black: the opening fade-in and the closing fade-out
     pub veil: f64,
     pub ended: bool,
@@ -454,6 +459,8 @@ impl Chapter {
             lie_after: false,
             returning: None,
             last_dry: player.x,
+            stalled: 0.0,
+            guiding: std::cell::Cell::new(None),
             veil: 1.0,
             ended: false,
             end_x: END_X,
@@ -531,10 +538,12 @@ impl Chapter {
         if self.num == 2 && self.aim_at_log(player) {
             return;
         }
-        if player.vx.abs() < 1.0 {
+        // standing still at the water's edge, a jump goes over it the way he faces
+        let facing = if player.facing_right { 1.0 } else { -1.0 };
+        let dir = if player.vx.abs() >= 1.0 { player.vx.signum() } else { facing };
+        if player.vx.abs() < 1.0 && self.dry(world, player.x + dir * 5.0) {
             return;
         }
-        let dir = player.vx.signum();
         if let Some(to) = self.footing_ahead(world, player.x, dir) {
             player.vx = (to - player.x) / (AIR_TIME - 1.0 / 60.0);
             player.guided = true;
@@ -701,6 +710,8 @@ impl Chapter {
         if self.num == 2 {
             player.platforms = self.platforms();
         }
+        let up = matches!(player.state, State::Standing | State::Walking) && player.jump.is_none() && player.kneel == 0.0;
+        self.stalled = if up && (player.x - prev_x).abs() < 1e-3 { self.stalled + dt } else { 0.0 };
     }
 
     /// The past: the other one stays near him, and lies down when he does.
@@ -714,7 +725,10 @@ impl Chapter {
         if self.kite_up {
             self.up_t += dt;
         }
-        if self.kite_up && !self.resting && (self.walked > PLAYED || self.up_t > REST_BY) && player.state != State::Walking {
+        // walking into the edge of the hilltop, he has played enough: they sit down
+        let at_edge = self.stalled > 0.4 && (player.x <= PAST_LEFT + 1.0 || player.x >= PAST_RIGHT - 1.0);
+        let played = (self.walked > PLAYED || self.up_t > REST_BY) && player.state != State::Walking;
+        if self.kite_up && !self.resting && (played || at_edge) {
             self.resting = true; // the other one sits down in the grass
         }
         player.pace = if self.kite_up { 1.0 } else { STROLL };
@@ -928,15 +942,16 @@ impl Chapter {
                         return Some((Hint::Walk, over.0, over.1 - 8.0));
                     }
                     let at_top = c.x <= HILLTOP + 1.0 && self.launch.is_none();
-                    if (self.waiting || at_top && player.x - c.x > 22.0) && self.t > INTRO {
-                        return Some((Hint::Toward(-1), over.0, over.1 - 8.0));
+                    if (self.waiting || at_top && (player.x - c.x).abs() > 22.0) && self.t > INTRO {
+                        return Some((Hint::Toward(if c.x > player.x { 1 } else { -1 }), over.0, over.1 - 8.0));
                     }
                     return None;
                 }
                 if self.walked < 0.6 && self.up_t > 2.0 && !self.resting {
                     return Some((Hint::Walk, over.0, over.1 - 8.0));
                 }
-                if self.resting && c.lying_down() {
+                // as soon as they sit down: over to them, and lie down beside them
+                if self.resting {
                     let far = (player.x - c.x).abs() >= NEAR - 6.0;
                     if far && up {
                         return Some((Hint::Toward(if c.x > player.x { 1 } else { -1 }), over.0, over.1 - 8.0));
