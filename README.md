@@ -64,9 +64,12 @@ tightly: the puzzles are in what to do, and in what order.
 The meadow and the wood are one world: he walks out of the one and into the other. After the wood fades out, any key starts
 again from the meadow. `--chapter 2` (or `PF_CHAPTER=2`) starts in the wood.
 
-There are no words, but small pictures over his head show what can be done when it's new: arrows to
-walk (or which way), the C key to lie down, the E key by a stone or at the water, the
-jump key at the stepping stones.
+There are no words, but small pictures over his head show what to do next (`src/hints.rs`). Close
+to the place for it, the key shows with a picture of what it does: C and a figure lying down, E with
+an arrow up (take it up) or down (set it down, or into the water), the jump key with a hop over. A
+small arrow bobs over the thing it is about: the stone to take, the gap it goes in, the stepping
+stone to lift, the top of the trunk. Standing about anywhere else for a couple of seconds, double
+arrows point the way to the next thing to do.
 
 Everything you hear is made in code at start-up (`src/sound.rs`): wind in the grass and pines that
 rises with the gusts, the brook as you come near it, birds in the open meadow, footsteps, splashes and
