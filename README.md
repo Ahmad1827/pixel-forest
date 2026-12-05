@@ -41,21 +41,23 @@ trees, with light only coming down in shafts. The kite drifts on ahead and snags
 The pace is slower (he walks more gently, the picture comes up slowly), and nothing is timed
 tightly: the puzzles are in what to do, and in what order.
 
-- a creek with two of its four stepping stones missing and one stone to hand. Lying down on the
-  bank (only ever on solid ground), he remembers the missing stone nearest to him, and it is there
-  while the other one stands in the water holding it. So the first gap has to be filled for real
-  and the second remembered; the other way round, the second gap is still there (and he wades
-  back out);
-- a fallen trunk along the path, too high to jump. With a stone set against it he can step up and
-  climb on. No loose stones are left this side of the creek, only its own stepping stones: the
-  last one can be lifted out from the bank (and then there is no way back across);
+- a creek whose first stepping stone is gone, the next too far out to reach from the bank. A
+  boulder lies on the bank, too heavy to carry but not to push: pushed over the edge it sinks
+  into the creek, its top level with the bank. Only from the end of it is the gap close enough to
+  drop the loose stone into. So the boulder goes in first, then the stone, then he hops across;
+- a great fallen trunk along the path, too high to climb even from a boulder. A second boulder
+  lies on the path before it: pushed against the trunk, with a stone set on top of it, it makes a
+  step high enough. No loose stones are left this side of the creek, only its own stepping
+  stones: the last one can be lifted out from the bank (and then there is no way back across);
 - the kite, snagged in the dead tree over the trunk, its string hanging down: out of reach from
-  the ground or the stone, but a jump from the top of the trunk catches it. He holds it again, and
+  anywhere but the top of the trunk, where a jump catches it. He holds it again, and
   while he does the light is warm, the old music comes back softly, and the other one walks
   beside him;
 - the dark: a long stretch with no light, which he will not walk into. Holding the kite he can:
-  it is the only light there, a glow around him with the trees just visible beyond it. Halfway
-  through, a stream he has to jump, and he cannot with his arms full; setting the kite down
+  it is the only light there, a glow around him with the trees just visible beyond it. A boulder
+  lies across the path in there, and he cannot push it with the kite in his arms: he sets the
+  kite down, pushes as far as its light reaches, goes back for it, sets it down further on, and
+  pushes again, until the boulder goes into the stream. Then the stream he has to jump, and he cannot with his arms full; setting the kite down
   leaves him in the dark. Where the trees open and the wind gets through, he lies down beside it
   and the wind lifts it on its string: he flies it again, as he did on the hill, with the other
   one watching, and with his hands free he can jump. Where the trees close in, it comes down
@@ -86,8 +88,10 @@ stones, and a slow piece of music that plays in the past and comes back only whi
 Run: `cargo run --release -- [seed]` (the release binary is `target/release/pixel-forest`). For
 Windows, with real fullscreen and sound when the code lives in WSL: `cargo build --release --target
 x86_64-pc-windows-gnu`, then run `target/x86_64-pc-windows-gnu/release/pixel-forest.exe`.
-Controls: A/D or arrows walk, Space/W/Up jump (onto a stone, up a trunk), E/S/Down pick up or put
-down (a stone, the kite, a stepping stone from the bank), C lie down / get up,
+Controls: A/D or arrows walk (walking downhill into a boulder, with empty hands, pushes it),
+Space/W/Up jump (onto a stone, a boulder, up a trunk), E/S/Down pick up or put down (a stone, the
+kite, a stepping stone from the bank; facing a boulder, the stone goes on top of it), C lie down /
+get up,
 F11 fullscreen,
 F12 screenshot (shots/), M mute, Esc quit. After the chapter fades out, any key starts it again.
 Press C and he sits, leans back and lies down in the grass (he never does it by himself); press C
