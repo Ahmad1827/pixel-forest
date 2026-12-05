@@ -1,4 +1,6 @@
-//! A player who knows nothing but the hints: plays the game following them only.
+//! A player who knows nothing but the hints: plays the meadow (the opening and Chapter 1)
+//! following them only. `cargo run --release --example hint_bot -- 1` ends with ENDED, or
+//! says where it got STUCK. (The wood has no hints, so it stops there.)
 use pixel_forest::chapter::{Act, Hint};
 use pixel_forest::player::State;
 use pixel_forest::render::Game;
@@ -23,12 +25,13 @@ fn main() {
         cool -= dt;
         if matches!(g.player.state, State::Lying | State::Settling) {
             lain += dt;
-            if lain > 6.0 { dx = dir; } // up again after a while
+            if lain > 10.0 { dx = dir; } // up again after a while
         } else {
             lain = 0.0;
             match cue.map(|c| c.hint) {
                 Some(Hint::Toward(d)) => { dir = d; dx = d; }
                 Some(Hint::Walk) => dx = dir,
+                Some(Hint::Wind) => dx = 0, // wait for it
                 Some(Hint::Rest) => if cool <= 0.0 { lie = true; cool = 1.0 },
                 Some(Hint::Take | Hint::Put) => if cool <= 0.0 { act = true; cool = 1.0 },
                 Some(Hint::Jump) => if cool <= 0.0 { jump = true; dx = if g.player.facing_right { 1 } else { -1 }; cool = 1.0 },
@@ -36,7 +39,7 @@ fn main() {
             }
         }
         g.step(dt, dx, jump, act, lie);
-        if g.player.x > best_x + 1.0 { best_x = g.player.x; best_t = g.t; }
+        if g.player.x > best_x + 1.0 || g.chapter.act != Act::Present { best_x = g.player.x; best_t = g.t; }
         if g.t - best_t > 60.0 { println!("STUCK at x {:.1} ({:.1}s)", g.player.x, g.t); return; }
     }
     println!("TIMEOUT x {:.1}", g.player.x);
