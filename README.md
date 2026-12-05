@@ -14,25 +14,24 @@ their arm; on the hilltop they put it up and hand him the string. They fly it fo
 gust tears it out of his hand and into the pine at the edge of the hilltop, high up, its string
 hanging down. No jump reaches it. The other one walks over and gets down on their hands and knees
 under it: climb onto their back, and from there a jump catches the string, and he pulls the kite down
-(it tears on the branches). Then the other one lies back in the grass; lie down beside them. The
-picture goes dark, and he wakes alone on the same hilltop, a broken end of string in his hand, the
+(it tears on the branches). He sits down in the grass with it and cries; the other one comes over,
+kneels close beside him and puts an arm round his back, and after a while he gets up. The other one lies back in
+the grass; lie down beside them. Everything in the past goes slowly, at a stroll. The picture goes dark, and he wakes alone on the same hilltop, a broken end of string in his hand, the
 kite far off downhill. (In the wood the kite snags just as high, and there is no one to kneel for
 him.) Following it:
 
 - a brook with one stepping stone missing: carry a stone to it and let it go;
 - the lone pine the kite gets caught in: no jump reaches it; only lying still brings the wind that
   frees it, and the wind takes it on downhill;
-- a deep stream where a footbridge used to be. Only the posts are left, and it is too wide to jump.
-  Lie down by it and he remembers the bridge whole, with the other one standing on it. When he gets
-  up they stay and watch him, and the bridge lasts as long as they do: cross before it fades, or it
-  goes from under him;
-- a last brook with a stepping stone missing and no stone on that side. The only one lies back by
-  the bridge posts. He can't lie down with it in his arms, so he sets it down, remembers the bridge,
-  gets up, takes the stone up again and carries it over, slowly, while the bridge lasts.
+- a deep stream, too wide to jump, and an old rope swing hanging from a tree on the bank out over
+  the water. Someone used to push him on swings; this one he has to work himself: jump for the
+  rope, lean the way it swings (left and right in time) to go higher, and let go (the jump key) when
+  it would carry him over. Let go too soon, or on the way back, and he drops into the water and
+  wades back out to try again (`src/swing.rs`).
 
 Lying still anywhere, he remembers: the light warms and the other one is there again, wherever that
 place keeps them: beside him in the grass, standing in a brook where a stone is missing, under the
-pine looking up, on the bridge. The further downhill, the fainter it gets. When he gets up, they
+pine looking up. They fade in and out smoothly. The further downhill, the fainter it gets. When he gets up, they
 don't go at once: they turn and watch him walk away, and only then fade. Then he walks on for a while
 as the meadow closes into the forest around him, and it becomes the wood without a break.
 
@@ -41,25 +40,24 @@ trees, with light only coming down in shafts. The kite drifts on ahead and snags
 The pace is slower (he walks more gently, the picture comes up slowly), and nothing is timed
 tightly: the puzzles are in what to do, and in what order.
 
-- a creek with two of its four stepping stones missing and one stone to hand. Lying down on the
-  bank (only ever on solid ground), he remembers the missing stone nearest to him, and it is there
-  while the other one stands in the water holding it. So the first gap has to be filled for real
-  and the second remembered; the other way round, the second gap is still there (and he wades
-  back out);
-- a fallen trunk along the path, too high to jump. With a stone set against it he can step up and
-  climb on. No loose stones are left this side of the creek, only its own stepping stones: the
-  last one can be lifted out from the bank (and then there is no way back across);
+- a creek whose first stepping stone is gone, the next too far out to reach from the bank. A
+  boulder lies on the bank, too heavy to carry but not to push: pushed over the edge it sinks
+  into the creek, its top level with the bank. Only from the end of it is the gap close enough to
+  drop the loose stone into. So the boulder goes in first, then the stone, then he hops across;
+- a great fallen trunk along the path, too high to climb even from a boulder. A second boulder
+  lies on the path before it: pushed against the trunk, with a stone set on top of it, it makes a
+  step high enough. No loose stones are left this side of the creek, only its own stepping
+  stones: the last one can be lifted out from the bank (and then there is no way back across);
 - the kite, snagged in the dead tree over the trunk, its string hanging down: out of reach from
-  the ground or the stone, but a jump from the top of the trunk catches it. He holds it again, and
+  anywhere but the top of the trunk, where a jump catches it. He holds it again, and
   while he does the light is warm, the old music comes back softly, and the other one walks
   beside him;
 - the dark: a long stretch with no light, which he will not walk into. Holding the kite he can:
-  it is the only light there, a glow around him with the trees just visible beyond it. Halfway
-  through, a stream he has to jump, and he cannot with his arms full; setting the kite down
-  leaves him in the dark. Where the trees open and the wind gets through, he lies down beside it
-  and the wind lifts it on its string: he flies it again, as he did on the hill, with the other
-  one watching, and with his hands free he can jump. Where the trees close in, it comes down
-  into his arms again;
+  it is the only light there, a glow around him with the trees just visible beyond it. A great
+  boulder lies across the path in there, before a stream he cannot jump with his arms full, and it
+  is too big for him. The other one goes to it and leans into it, and pushes it on while he keeps
+  the light close behind them (fall back, and they wait for him), until it tips into the stream
+  and fills it, and he carries the kite over. Nothing in the wood asks him to lie down;
 - a narrow ravine on the far side: an easy jump, but not with his arms full. He can set the kite
   down at the edge (the other one kneels beside it, and stays with it) and pick it up again as
   often as he likes (wherever he sets it down, they kneel by it). Only when he jumps across without
@@ -86,8 +84,10 @@ stones, and a slow piece of music that plays in the past and comes back only whi
 Run: `cargo run --release -- [seed]` (the release binary is `target/release/pixel-forest`). For
 Windows, with real fullscreen and sound when the code lives in WSL: `cargo build --release --target
 x86_64-pc-windows-gnu`, then run `target/x86_64-pc-windows-gnu/release/pixel-forest.exe`.
-Controls: A/D or arrows walk, Space/W/Up jump (onto a stone, up a trunk), E/S/Down pick up or put
-down (a stone, the kite, a stepping stone from the bank), C lie down / get up,
+Controls: A/D or arrows walk (walking downhill into a boulder, with empty hands, pushes it),
+Space/W/Up jump (onto a stone, a boulder, up a trunk), E/S/Down pick up or put down (a stone, the
+kite, a stepping stone from the bank; facing a boulder, the stone goes on top of it), C lie down /
+get up,
 F11 fullscreen,
 F12 screenshot (shots/), M mute, Esc quit. After the chapter fades out, any key starts it again.
 Press C and he sits, leans back and lies down in the grass (he never does it by himself); press C

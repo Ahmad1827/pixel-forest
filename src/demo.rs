@@ -3,7 +3,7 @@
 //! the past, jumping the brook without the stone, standing under the pine, and so
 //! on. It names the moments worth a screenshot in `shot`.
 
-use crate::chapter::{self, Act, KiteState, StoneAt, BRIDGE_STONE, GAPS, PINE_X, START_STONE};
+use crate::chapter::{self, Act, KiteState, PINE_X, START_STONE};
 use crate::player::{Jump, State};
 use crate::render::Game;
 
@@ -21,16 +21,7 @@ enum Step {
     FollowKite,
     WaitUnderPine,
     ToTheStream,
-    TryTheStream,
-    RestByTheStream,
-    OverTheBridge,
-    ToTheLastBrook,
-    BackOver,
-    FetchTheStone,
-    RestWithIt,
-    CarryItOver,
-    FillTheGap,
-    CrossTheLast,
+    Swing,
     IntoTheWood,
 }
 
@@ -39,23 +30,18 @@ enum Step {
 enum Wood {
     Arrive,
     ToTheCreek,
-    RememberFirst,
-    WrongWay,
-    WadeOut,
+    PushItIn,
     FetchStone,
-    FillFirstGap,
-    RememberSecond,
+    CarryOut,
     CrossCreek,
     ToTrunk,
     BackForAStone,
-    CarryToTrunk,
+    CarryToBoulder,
     Climb,
     ToTheString,
     OffTheTrunk,
     IntoTheDark,
-    TryTheStream,
-    CallTheWind,
-    FlyIt,
+    OverTheStream,
     OnThroughTheDark,
     ToTheRavine,
     LetItGo,
@@ -94,7 +80,7 @@ impl Autopilot {
         self.since = 0.0;
     }
 
-    /// The wood, played through: including the wrong order at the creek first.
+    /// The wood, played through.
     fn steer_wood(&mut self, g: &Game) -> (i32, bool, bool) {
         use crate::chapter::StoneAt;
         use crate::wood::{CREEK_GAPS, HANG_X};
@@ -122,65 +108,54 @@ impl Autopilot {
                 (0, false, false)
             }
             Wood::ToTheCreek => {
+                // past the boulder (a hop over it), to the water: too far to the stones
                 if edge && p.x > w.creek.0 - 8.0 {
                     self.snap("w01_the_creek");
-                    self.to(Wood::RememberFirst, t);
+                    self.to(Wood::PushItIn, t);
                     return (0, false, false);
+                }
+                let b = w.boulders[0];
+                let at_it = p.x > b.x - b.half - 6.0 && p.x < b.x && grounded;
+                (1, at_it && self.since > 0.3, false)
+            }
+            Wood::PushItIn => {
+                // back round behind the boulder, and push it over the edge
+                let b = w.boulders[0];
+                if b.sunk {
+                    self.snap("w02_the_boulder_goes_in");
+                    self.to(Wood::FetchStone, t);
+                    return (0, false, false);
+                }
+                if p.x > b.x {
+                    let at_it = p.x < b.x + b.half + 6.0 && grounded;
+                    return (-1, at_it, false); // back over it
+                }
+                if p.pushing {
+                    self.snap("w03_pushing");
                 }
                 (1, false, false)
             }
-            Wood::RememberFirst => {
-                // the wrong way round: remembering first brings back the near gap's stone
-                if ch.remembered_slot().is_some() && ch.memory > 0.7 {
-                    self.snap("w02_a_stone_remembered");
-                    self.to(Wood::WrongWay, t);
-                }
-                (0, false, false)
-            }
-            Wood::WrongWay => {
-                if p.wade > 0.0 {
-                    self.to(Wood::WadeOut, t);
-                    return (0, false, false);
-                }
-                if p.x > w.creek.0 + 5.0 && p.jump == Some(crate::player::Jump::Air) {
-                    self.snap("w03_hopping");
-                }
-                // across as far as it goes, then a running jump at the second gap
-                let ahead = ch.footing_ahead(&g.world, p.x, 1.0).is_some();
-                (1, edge && (ahead || p.x > w.creek.0 + 10.0), false)
-            }
-            Wood::WadeOut => {
-                if p.wade == 0.0 && self.since > 1.0 && ch.memory == 0.0 {
-                    self.to(Wood::FetchStone, t);
-                }
-                (0, false, false)
-            }
             Wood::FetchStone => {
                 if p.carrying {
-                    self.to(Wood::FillFirstGap, t);
+                    self.to(Wood::CarryOut, t);
                     return (0, false, false);
                 }
                 let sx = ch.stones.iter().find(|s| s.at == StoneAt::Ground).map_or(p.x, |s| s.x);
                 let dx = toward(sx - 3.0);
                 (dx, false, dx == 0 && grounded && self.since > 0.5)
             }
-            Wood::FillFirstGap => {
+            Wood::CarryOut => {
+                // out along the sunk boulder, and the stone into the next gap
                 if ch.slots[CREEK_GAPS[0]].filled {
-                    self.snap("w05_the_first_gap_filled");
-                    self.to(Wood::RememberSecond, t);
+                    self.snap("w05_the_gap_filled");
+                    self.to(Wood::CrossCreek, t);
                     return (0, false, false);
                 }
-                if edge && p.carrying {
+                if edge && p.carrying && p.x > w.creek.0 && p.vx.abs() < 1.0 {
+                    self.snap("w04_out_on_the_boulder");
                     return (0, false, true);
                 }
                 (1, false, false)
-            }
-            Wood::RememberSecond => {
-                if ch.remembered_slot() == Some(CREEK_GAPS[1]) && ch.memory > 0.7 {
-                    self.snap("w06_the_second_remembered");
-                    self.to(Wood::CrossCreek, t);
-                }
-                (0, false, false)
             }
             Wood::CrossCreek => {
                 if p.x > w.creek.1 + 8.0 {
@@ -192,17 +167,17 @@ impl Autopilot {
                 (1, edge, false)
             }
             Wood::ToTrunk => {
-                if p.x > trunk.x0 - 6.0 {
-                    if self.since > 1.0 && self.since < 1.2 {
-                        return (1, true, false); // a jump at it: too high
-                    }
-                    if self.since > 2.0 {
+                // the second boulder is on the way: he pushes it along, up to the trunk
+                let b = w.boulders[1];
+                if p.pushing {
+                    self.snap("w06_pushing_it_to_the_trunk");
+                }
+                if b.x + b.half > trunk.x0 - 0.5 && p.x < b.x {
+                    if self.since > 1.0 {
                         self.snap("w07_too_high");
-                    }
-                    if self.since > 4.0 {
                         self.to(Wood::BackForAStone, t);
                     }
-                    return (if self.since < 1.0 { 1 } else { 0 }, false, false);
+                    return (0, false, false);
                 }
                 self.since = 0.0;
                 (1, false, false)
@@ -210,7 +185,7 @@ impl Autopilot {
             Wood::BackForAStone => {
                 if p.carrying {
                     self.snap("w08_a_stone_out_of_the_creek");
-                    self.to(Wood::CarryToTrunk, t);
+                    self.to(Wood::CarryToBoulder, t);
                     return (0, false, false);
                 }
                 // to the bank, facing the water, and lift the last stepping stone out
@@ -219,13 +194,14 @@ impl Autopilot {
                 }
                 (0, false, grounded && self.since > 0.5)
             }
-            Wood::CarryToTrunk => {
+            Wood::CarryToBoulder => {
+                let b = w.boulders[1];
                 if !p.carrying && p.kneel == 0.0 {
-                    self.snap("w09_a_step");
+                    self.snap("w09_a_stone_on_the_boulder");
                     self.to(Wood::Climb, t);
                     return (0, false, false);
                 }
-                if p.x > trunk.x0 - 9.0 && p.vx.abs() < 1.0 {
+                if p.x > b.x - b.half - 8.0 && p.vx.abs() < 1.0 {
                     return (0, false, grounded);
                 }
                 (1, false, false)
@@ -236,8 +212,15 @@ impl Autopilot {
                     self.to(Wood::ToTheString, t);
                     return (0, false, false);
                 }
-                let on_stone = p.z > 2.0 && p.z < 4.0;
-                (1, on_stone && grounded && self.since > 0.8, false)
+                // up onto the boulder, onto the stone on it, and up onto the trunk
+                let b = w.boulders[1];
+                let ready = grounded && p.clamber == 0.0 && self.since > 0.6;
+                if p.z < 1.0 {
+                    let at_it = p.x > b.x - b.half - 8.0;
+                    return (1, at_it && ready, false);
+                }
+                let on_stone = p.z > b.h + 2.0;
+                (1, on_stone && ready, false)
             }
             Wood::ToTheString => {
                 if ch.held_kite {
@@ -257,39 +240,28 @@ impl Autopilot {
                 (if self.since > 3.0 { 1 } else { 0 }, false, false)
             }
             Wood::IntoTheDark => {
-                if p.x > w.dark.0 + 50.0 {
+                // on into the dark with the kite, to the great boulder: they go to it and
+                // push it on while he keeps the light close behind them
+                let b = w.boulders[crate::wood::DARK_I];
+                if p.x > w.dark.0 + 30.0 {
                     self.snap("w12_the_kite_is_the_light");
                 }
-                if edge && p.x > w.stream.0 - 8.0 {
-                    self.to(Wood::TryTheStream, t);
-                    return (0, true, false); // a jump: not with his arms full
+                if w.comp_pushing && self.since > 1.0 {
+                    self.snap("w13_they_push_it");
                 }
-                (1, false, false)
+                if b.sunk {
+                    self.snap("w14_into_the_stream");
+                    self.to(Wood::OverTheStream, t);
+                    return (0, false, false);
+                }
+                (if p.x < b.x - b.half - 14.0 { 1 } else { 0 }, false, false)
             }
-            Wood::TryTheStream => {
-                if self.since > 2.0 {
-                    self.snap("w13_cannot_jump_holding_it");
-                    self.to(Wood::CallTheWind, t);
-                }
-                (0, false, false)
-            }
-            Wood::CallTheWind => {
-                if g.chapter.gust > 0.5 {
-                    self.snap("w14_the_wind_comes");
-                }
-                if ch.kite.state == crate::chapter::KiteState::Held {
-                    self.to(Wood::FlyIt, t);
-                }
-                (0, false, false)
-            }
-            Wood::FlyIt => {
-                if self.since > 2.5 {
-                    self.snap("w15_flying_it_again");
-                }
-                if p.x > w.stream.1 + 4.0 && p.jump.is_none() {
+            Wood::OverTheStream => {
+                if p.x > w.stream.1 + 4.0 && self.since > 1.0 {
+                    self.snap("w15_over_with_it");
                     self.to(Wood::OnThroughTheDark, t);
                 }
-                (if self.since > 3.0 { 1 } else { 0 }, edge && self.since > 3.0, false)
+                (if self.since > 1.0 { 1 } else { 0 }, false, false)
             }
             Wood::OnThroughTheDark => {
                 if ch.held_kite && self.since > 1.0 {
@@ -381,11 +353,11 @@ impl Autopilot {
         let (dx, jump, act) = if wood { self.steer_wood(g) } else { self.steer(g) };
         let p = &g.player;
         let rests = if wood {
-            matches!(self.wood, Wood::RememberFirst | Wood::RememberSecond | Wood::CallTheWind)
+            false // nothing in the wood needs him to lie down
         } else {
             matches!(
                 self.step,
-                Step::RestTogether | Step::RestByBrook | Step::WaitUnderPine | Step::RestByTheStream | Step::BackOver | Step::RestWithIt
+                Step::RestTogether | Step::RestByBrook | Step::WaitUnderPine
             )
         };
         let lie = rests && dx == 0 && !jump && !act && p.state == State::Standing && p.idle > 0.8;
@@ -476,6 +448,12 @@ impl Autopilot {
                 }
                 if k.state == KiteState::Carried {
                     self.snap("01e_got_it_down");
+                }
+                if ch.cry.is_some_and(|c| c > 2.0) {
+                    self.snap("01f_crying");
+                }
+                if ch.comforting() && ch.cry.is_some_and(|c| c > 6.0) {
+                    self.snap("01g_held");
                 }
                 // play about with the kite until the other one sits down, then go and lie by them
                 if ch.resting && ch.companion.state != State::Walking {
@@ -593,133 +571,44 @@ impl Autopilot {
                 if ch.leaving > 1.2 && ch.ghost_view(p).is_some() {
                     self.snap("13b_watching_him_go");
                 }
-                if p.x > ch.bridge.0 - 14.0 {
-                    self.snap("14_the_posts");
-                    self.go(Step::TryTheStream, t);
+                if p.x > ch.deep.0 - 30.0 {
+                    self.snap("14_the_swing");
+                    self.go(Step::Swing, t);
                 }
                 (1, false, false)
             }
-            Step::TryTheStream => {
-                // a real player tries to jump it first
-                if p.wade > 0.0 {
-                    self.snap("15_too_wide");
-                }
-                if p.wade == 0.0 && self.since > 2.0 && ch.dry(&g.world, p.x) {
-                    self.go(Step::RestByTheStream, t);
-                }
-                (if self.since < 1.0 { 1 } else { 0 }, edge && self.since < 1.0, false)
-            }
-            Step::RestByTheStream => {
-                if ch.bridge_up() && ch.ghost_level() >= 2 {
-                    self.snap("16_the_bridge_remembered");
-                }
-                if ch.bridge_up() && ch.memory > 0.6 {
-                    self.go(Step::OverTheBridge, t);
-                }
-                (0, false, false)
-            }
-            Step::OverTheBridge => {
-                if p.x > ch.bridge.0 + 10.0 && p.x < ch.bridge.1 {
-                    self.snap("17_on_the_bridge");
-                }
-                if p.x > ch.bridge.1 + 6.0 {
-                    self.go(Step::ToTheLastBrook, t);
-                }
-                (1, false, false)
-            }
-            Step::ToTheLastBrook => {
-                if !ch.bridge_up() && self.since > 1.0 {
-                    self.snap("18_gone_behind_him");
-                }
-                if edge && p.x > ch.slots[GAPS[1]].x - 40.0 {
-                    if self.since > 2.0 {
-                        self.snap("19_nothing_to_fill_it");
-                    }
-                    if self.since > 3.5 {
-                        self.go(Step::BackOver, t);
-                    }
-                    return (0, false, false);
-                }
-                (1, false, false)
-            }
-            Step::BackOver => {
-                // back to the far bank, lie down and remember it, and cross back
-                if p.x < ch.bridge.0 - 2.0 && p.wade == 0.0 {
-                    self.go(Step::FetchTheStone, t);
-                    return (0, false, false);
-                }
-                if ch.bridge_up() && ch.memory > 0.6 || ch.bridge_up() && ch.leaving > 0.0 {
-                    return (-1, false, false);
-                }
-                if p.x > ch.bridge.1 + 4.0 && !p.lying_down() && ch.memory == 0.0 {
-                    return (-1, false, false);
-                }
-                (0, false, false)
-            }
-            Step::FetchTheStone => {
-                if p.carrying {
-                    self.snap("20_the_stone_by_the_posts");
-                    self.go(Step::RestWithIt, t);
-                    return (0, false, false);
-                }
-                let s = ch.stones.iter().find(|s| s.at == StoneAt::Ground && s.x > PINE_X).map(|s| s.x).unwrap_or(BRIDGE_STONE);
-                let dx = toward(s - 3.0);
-                (dx, false, dx == 0 && grounded && self.since > 0.3)
-            }
-            Step::RestWithIt => {
-                // to the water's edge, then stand: he sets it down and lies beside it
-                if ch.bridge_up() && ch.memory > 0.65 {
-                    self.snap("21_setting_it_down_to_remember");
-                    self.go(Step::CarryItOver, t);
-                    return (0, false, false);
-                }
-                if p.carrying && !edge && p.kneel == 0.0 && p.jump.is_none() {
-                    return (1, false, false);
-                }
-                (0, false, false)
-            }
-            Step::CarryItOver => {
-                if p.carrying && p.x > ch.bridge.0 + 6.0 {
-                    self.snap("22_carrying_it_over");
-                }
-                if p.carrying && p.x > ch.bridge.1 + 6.0 {
-                    self.log.push(format!("{t:7.2}s  over with the stone: {:.2}s watched, memory {:.2}", ch.leaving, ch.memory));
-                    self.go(Step::FillTheGap, t);
-                    return (1, false, false);
-                }
-                if !p.carrying {
-                    // pick it up again, then go
-                    let near = ch.stones.iter().find(|s| s.at == StoneAt::Ground && (s.x - p.x).abs() < 9.0);
-                    if let Some(s) = near {
-                        let dir = if s.x > p.x { 1 } else { -1 };
-                        if !matches!(p.state, State::Standing | State::Walking) {
-                            return (dir, false, false); // up first
-                        }
-                        return (0, false, grounded);
-                    }
-                    if p.wade > 0.0 || self.since > 30.0 {
-                        self.log.push(format!("{t:7.2}s  lost the stone"));
-                    }
-                    return (-1, false, false);
-                }
-                (1, false, false)
-            }
-            Step::FillTheGap => {
-                if ch.slots[GAPS[1]].filled {
-                    self.snap("23_the_last_stone");
-                    self.go(Step::CrossTheLast, t);
-                    return (0, false, false);
-                }
-                if edge && p.carrying {
-                    return (0, false, true);
-                }
-                (if p.carrying { 1 } else { 0 }, false, false)
-            }
-            Step::CrossTheLast => {
-                if p.x > ch.slots[GAPS[1] + 2].x + 12.0 {
+            Step::Swing => {
+                // a jump for the rope, then swinging higher, leaning the way it goes, and
+                // the first time letting go too soon (into the water); then over
+                let Some(sw) = ch.swing else { return (1, false, false) };
+                if p.x > ch.deep.1 && p.jump.is_none() && ch.dry(&g.world, p.x) {
+                    self.snap("18_over");
                     self.go(Step::IntoTheWood, t);
+                    return (0, false, false);
                 }
-                (1, edge && self.since > 0.6, false)
+                if p.wade > 0.0 {
+                    self.snap("17_in_the_water");
+                    return (0, false, false);
+                }
+                if sw.held {
+                    if self.since > 1.0 {
+                        self.snap("15_on_the_swing");
+                    }
+                    let lands = sw.landing(&g.world).is_some_and(|x| x > ch.deep.1 + 2.0);
+                    // the first time, he lets go as soon as it swings out over the water
+                    let too_soon = !self.tried && sw.omega > 0.5 && sw.theta > 0.2;
+                    if lands || too_soon {
+                        self.tried = true;
+                        self.snap("16_letting_go");
+                        return (0, true, false);
+                    }
+                    return (if sw.omega >= 0.0 { 1 } else { -1 }, false, false);
+                }
+                if p.jump.is_some() {
+                    return (0, false, false);
+                }
+                let dx = toward(ch.deep.0 - 6.0);
+                (if dx == 0 { 1 } else { dx }, dx == 0 && grounded && self.since > 0.5, false)
             }
             Step::IntoTheWood => {
                 if g.player.x > crate::chapter::END_X + 300.0 {

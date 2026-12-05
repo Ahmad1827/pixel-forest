@@ -332,6 +332,38 @@ const STEP: [Leg; 8] = [
 /// The longer stride of longer legs.
 const STEP_LONG: [Leg; 8] = [(1, 3, 0, 0), (1, 1, 0, 0), (0, 0, 0, 0), (0, -1, 0, 0), (-1, -3, 0, 0), (0, -2, 1, 0), (1, 0, 2, 1), (1, 2, 1, 0)];
 
+/// Leaning into something heavy and pushing it: the upper body tilted forward from the
+/// hips, arms straight out in front at chest height, short driving steps with the back
+/// leg pushing off.
+fn push_frames(b: &Body) -> Vec<Canvas> {
+    const DRIVE: [Leg; 4] = [(1, 1, 0, 0), (0, -1, 0, 0), (-1, -3, 0, 0), (0, -1, 1, 1)];
+    (0..8)
+        .map(|i| {
+            let (near, far) = (DRIVE[i / 2], DRIVE[(i / 2 + 2) % 4]);
+            let dip = if i % 4 == 1 { 2 } else { 1 };
+            let reach = if b.h > BOY_H { 4 } else { 3 };
+            let upright = figure(b, dip, near, far, (reach, 1), (reach, 2), 0);
+            lean(&upright, b.hip + dip, 0.35)
+        })
+        .collect()
+}
+
+/// The figure leaned forward from the hip row: each row above it shifted forward (to
+/// the right) by `k` pixels a row, the legs left as they are.
+fn lean(c: &Canvas, hip: i32, k: f64) -> Canvas {
+    let mut s = Canvas::new(c.w, c.h);
+    for y in 0..c.h {
+        let dx = if y < hip { ((hip - y) as f64 * k).round() as i32 } else { 0 };
+        for x in 0..c.w {
+            let p = c.get(x, y);
+            if p[3] > 0 && x + dx < c.w {
+                s.set_rgba(x + dx, y, p);
+            }
+        }
+    }
+    s
+}
+
 fn walk_frames(b: &Body, steps: &[Leg; 8], arm: i32) -> Vec<Canvas> {
     (0..8)
         .map(|i| {
@@ -381,6 +413,32 @@ fn sit() -> Canvas {
     s.set(5, 10, P::SHIRT_DARK); // arm propped behind
     s.set(5, 11, P::SHIRT_DARK);
     s.set(5, 12, P::SKIN);
+    s
+}
+
+/// Sitting with his knees drawn up and his head down on them, hands at his face;
+/// `sob` drops his head and shoulders a pixel.
+fn cry(sob: i32) -> Canvas {
+    let mut s = Canvas::new(BOY_W, 14);
+    let d = sob;
+    // knees drawn up in front of him, feet flat on the grass
+    line(&mut s, (7, 12), (10, 9), P::PANTS);
+    line(&mut s, (10, 9), (11, 12), P::PANTS_DARK);
+    rect(&mut s, 6, 12, 3, 1, P::PANTS);
+    rect(&mut s, 6, 13, 3, 1, P::PANTS_DARK);
+    rect(&mut s, 11, 13, 2, 1, P::SHOE);
+    // his back, rounded forward over them
+    rect(&mut s, 5, 9 + d, 2, 3 - d, P::SHIRT);
+    rect(&mut s, 6, 8 + d, 2, 1, P::SHIRT);
+    s.set(4, 11, P::SHIRT_DARK);
+    rect(&mut s, 5, 12, 2, 1, P::SHIRT_DARK);
+    // his head bowed down onto his knees, face hidden in his hands
+    rect(&mut s, 8, 6 + d, 3, 3, P::SKIN);
+    rect(&mut s, 7, 6 + d, 3, 1, P::HAIR);
+    rect(&mut s, 7, 7 + d, 1, 2, P::HAIR);
+    s.set(10, 6 + d, P::HAIR);
+    line(&mut s, (7, 9 + d), (10, 8 + d), P::SHIRT_DARK); // arms up to his face
+    rect(&mut s, 10, 8 + d, 1, 2, P::SKIN); // hands over his eyes
     s
 }
 
@@ -504,6 +562,30 @@ fn adult_stoop() -> Canvas {
     s
 }
 
+/// Kneeling on one knee beside him (he sits to the right), leaning in, the near arm
+/// round his back; `b` breathes.
+fn adult_hold(b: i32) -> Canvas {
+    let mut s = Canvas::new(BOY_W, ADULT_H);
+    // the knee down on the grass, the shin back along it; the other foot flat in front
+    rect(&mut s, 2, 21, 6, 1, P::PANTS_DARK);
+    rect(&mut s, 6, 18, 2, 3, P::PANTS);
+    rect(&mut s, 8, 17, 3, 1, P::PANTS); // the thigh, forward to the raised knee
+    rect(&mut s, 10, 18, 1, 3, P::PANTS_DARK);
+    rect(&mut s, 10, 21, 2, 1, P::SHOE);
+    s.set(1, 21, P::SHOE);
+    // the coat, leaning in toward him
+    rect(&mut s, 6, 12 + b, 3, 6 - b, P::COAT);
+    rect(&mut s, 7, 10 + b, 3, 2, P::COAT);
+    rect(&mut s, 5, 16, 2, 2, P::COAT_DARK);
+    head(&mut s, 9, 7 + b, P::HAIR_LIGHT, true); // head bent toward him
+    // the arm, round his back: down from the shoulder and across it, the hand resting
+    // on him
+    line(&mut s, (9, 11 + b), (12, 15), P::COAT_DARK);
+    line(&mut s, (12, 15), (13, 17), P::COAT_DARK);
+    rect(&mut s, 13, 17, 2, 1, P::SKIN);
+    s
+}
+
 fn adult_sit() -> Canvas {
     let mut s = Canvas::new(BOY_W, ADULT_H);
     head(&mut s, 6, 10, P::HAIR_LIGHT, true);
@@ -574,9 +656,15 @@ pub enum Pose {
     Reach,
     /// (the other one) down on hands and knees, back flat, for him to climb on
     Stoop,
+    /// leaning into a boulder, both hands on it, pushing
+    Push,
+    /// (the boy) sitting hunched over his knees, head down, crying
+    Cry,
+    /// (the other one) kneeling beside him, leaning in, an arm round his back
+    Hold,
 }
 
-pub const POSES: [Pose; 15] = [
+pub const POSES: [Pose; 17] = [
     Pose::Walk,
     Pose::Stand,
     Pose::Crouch,
@@ -592,9 +680,12 @@ pub const POSES: [Pose; 15] = [
     Pose::HoldWalk,
     Pose::HoldStand,
     Pose::Reach,
+    Pose::Push,
+    Pose::Cry,
 ];
 /// The poses the other one has.
-pub const ADULT_POSES: [Pose; 7] = [Pose::Walk, Pose::Stand, Pose::Crouch, Pose::Sit, Pose::Recline, Pose::Lie, Pose::Stoop];
+pub const ADULT_POSES: [Pose; 9] =
+    [Pose::Walk, Pose::Stand, Pose::Crouch, Pose::Sit, Pose::Recline, Pose::Lie, Pose::Stoop, Pose::Push, Pose::Hold];
 
 /// Frames for one facing direction and light: pose -> list of canvases (feet at the anchor).
 pub type BoyFrames = HashMap<Pose, Vec<Canvas>>;
@@ -647,6 +738,9 @@ pub fn build_boy() -> Vec<BoyFrames> {
             figure(&BOY, -1, (0, 0, 1, 0), (0, -1, 1, 0), (2, -5), (1, -5), 0),
         ],
     );
+    right.insert(Pose::Push, push_frames(&BOY));
+    // crying: hunched over his knees, head down, his shoulders heaving (two frames)
+    right.insert(Pose::Cry, vec![drop(cry(0)), drop(cry(1))]);
     lit_set(right)
 }
 
@@ -658,6 +752,8 @@ pub fn build_adult() -> Vec<BoyFrames> {
     right.insert(Pose::Stand, vec![stand(0), stand(1)]);
     right.insert(Pose::Crouch, vec![adult_crouch()]);
     right.insert(Pose::Stoop, vec![adult_stoop()]);
+    right.insert(Pose::Push, push_frames(&ADULT));
+    right.insert(Pose::Hold, vec![adult_hold(0), adult_hold(1)]);
     right.insert(Pose::Sit, vec![adult_sit()]);
     right.insert(Pose::Recline, vec![adult_recline()]);
     right.insert(Pose::Lie, vec![adult_lie(0), adult_lie(1)]);
@@ -668,7 +764,7 @@ pub fn build_adult() -> Vec<BoyFrames> {
 pub const GHOST_LEVELS: u8 = 4;
 
 /// The poses the other one is remembered in.
-pub const GHOST_POSES: [Pose; 6] = [Pose::Lie, Pose::Stand, Pose::Crouch, Pose::Sit, Pose::Recline, Pose::Walk];
+pub const GHOST_POSES: [Pose; 7] = [Pose::Lie, Pose::Stand, Pose::Crouch, Pose::Sit, Pose::Recline, Pose::Walk, Pose::Push];
 
 /// The other one as he remembers them: in the sun, with only `level` quarters of the
 /// pixels there (ordered dither). [(facing right, level, pose, frame)]

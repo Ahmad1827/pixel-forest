@@ -92,6 +92,8 @@ pub struct Player {
     pub climb: bool,
     /// > 0 while pulling himself up onto it, on his knees
     pub clamber: f64,
+    /// leaning into a boulder, pushing it (set by the chapter each frame)
+    pub pushing: bool,
     pub wade: f64,  // how deep his feet are in water (drawn lower)
     /// a jump aimed at a stepping stone: no steering in the air, a clean stop on landing
     pub guided: bool,
@@ -131,6 +133,7 @@ impl Player {
             reach: 0.0,
             climb: false,
             clamber: 0.0,
+            pushing: false,
             wade: 0.0,
             guided: false,
             pace: 1.0,
@@ -364,6 +367,9 @@ impl Player {
         }
         if self.climb && self.jump == Some(Jump::Air) && self.vz < 20.0 {
             return (Pose::Reach, 0); // arms up for the top of it
+        }
+        if self.pushing {
+            return (Pose::Push, (self.dist / STRIDE_PX) as usize % 8);
         }
         if self.carrying && self.hug_kite {
             return match self.state {

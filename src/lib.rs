@@ -15,5 +15,6 @@ pub mod pyrand;
 pub mod render;
 pub mod sound;
 pub mod sprites;
+pub mod swing;
 pub mod wood;
 pub mod world;

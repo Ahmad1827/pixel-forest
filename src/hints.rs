@@ -6,7 +6,7 @@
 //! of what it does, and a small bobbing arrow marks the thing. Standing about
 //! anywhere else for a moment, an arrow over his head shows the way there.
 
-use crate::chapter::{crossing, Chapter, Hint, KiteState, StoneAt, BROOK2_X, GAPS, STREAM_X};
+use crate::chapter::{crossing, Chapter, Hint, KiteState, StoneAt, GAPS, STREAM_X};
 use crate::player::{Player, State};
 use crate::world::World;
 
@@ -69,6 +69,9 @@ impl Chapter {
         if self.num == 2 {
             return None; // the wood is left to him: no hints there
         }
+        if let Some(c) = self.swing_cue(world, player) {
+            return Some(c);
+        }
         let up = matches!(player.state, State::Standing | State::Walking) && player.jump.is_none() && player.kneel == 0.0;
         if !up || self.veil > 0.6 || self.returning.is_some() {
             return None;
@@ -116,31 +119,12 @@ impl Chapter {
     /// The meadow, after the opening: what to do next.
     fn meadow_step(&self, world: &World, player: &Player) -> Option<Step> {
         let x = player.x;
-        let (ba, bb) = self.bridge;
+        let (_, bb) = self.deep;
         let carrying = player.carrying;
         let lying_stone = |k: usize| {
             let s = &self.stones[k];
             (s.at == StoneAt::Ground).then_some((s.x, s.y))
         };
-        let last_open = !self.slots[GAPS[1]].filled;
-
-        // the bridge, remembered: over it while it lasts (with the stone, if it is wanted)
-        if self.bridge_up() {
-            if let Some(a) = self.anchor {
-                let dir = if a.at < a.x { 1.0 } else { -1.0 };
-                let (near, far) = if dir > 0.0 { (ba, bb) } else { (bb, ba) };
-                let before = (far - x) * dir > 0.0 && (x - near) * dir > -30.0;
-                if before {
-                    let wanted = self.seen_last_brook && last_open && !carrying;
-                    if let Some((sx, sy)) = lying_stone(1).filter(|s| wanted && (s.0 - x).abs() < 30.0) {
-                        return Some(take(sx, sy)); // take it up again first
-                    }
-                    if carrying || self.leaving > 0.0 {
-                        return Some(Step::at(Hint::Toward(dir as i32), f64::NEG_INFINITY, f64::INFINITY));
-                    }
-                }
-            }
-        }
 
         // the first brook: a stone into the gap
         let g0 = &self.slots[GAPS[0]];
@@ -158,32 +142,26 @@ impl Chapter {
             return Some(Step::at(Hint::Rest, px - 60.0, px + 60.0));
         }
 
-        if !last_open {
-            return Some(Step::onward(1));
-        }
-        // the deep stream: lie down by the posts and remember the bridge
-        let rest_near = Step::at(Hint::Rest, ba - 18.0, ba + 3.0).wait(0.3);
-        if !self.seen_last_brook {
-            return Some(if x < ba { rest_near } else { Step::onward(1) });
-        }
-        // the last brook: its only stone is back across the stream, by the posts
-        let g1 = &self.slots[GAPS[1]];
-        if carrying {
-            if x > bb {
-                let edge = crossing(world, BROOK2_X).0;
-                return Some(Step::at(Hint::Put, edge - 5.0, edge).face(1).mark(g1.x, g1.y - 4.0));
+        // the deep stream: a jump from the bank for the rope swing over it
+        if x < bb {
+            if let Some(s) = self.swing {
+                let (ex, ey) = s.end();
+                let edge = self.deep.0;
+                return Some(Step::at(Hint::Jump, edge - 12.0, edge).face(1).mark(ex, ey - 3.0));
             }
-            // C sets it down, and he lies beside it
-            return Some(rest_near);
         }
-        match lying_stone(1) {
-            // back over the stream for it: remember the bridge from this side
-            Some((sx, _)) if sx < ba && x > ba => {
-                Some(Step::at(Hint::Rest, bb - 3.0, bb + 18.0).wait(0.3))
-            }
-            Some((sx, sy)) => Some(take(sx, sy)),
-            None => None,
-        }
+        Some(Step::onward(1))
+    }
+
+    /// Hanging from the rope swing: lean the way it is going, and let go when that would
+    /// carry him over to the far bank.
+    fn swing_cue(&self, world: &World, player: &Player) -> Option<Cue> {
+        let s = self.swing.filter(|s| s.held)?;
+        let (_, bb) = self.deep;
+        let over = (player.x, player.y - player.z - 24.0);
+        let lands = s.landing(world).is_some_and(|x| x > bb + 2.0 && x < bb + 80.0);
+        let hint = if lands { Hint::Jump } else { Hint::Toward(if s.omega >= 0.0 { 1 } else { -1 }) };
+        Some(Cue { hint, x: over.0, y: over.1, mark: None })
     }
 }
 
@@ -285,21 +263,44 @@ mod tests {
         ch.stones[0].at = StoneAt::Held;
         p.carrying = true;
         assert_eq!(hint(&ch, &world, &p), Some(Hint::Put));
-        // the deep stream: lie down by the posts
-        let (mut ch, p) = at(1, &world, ch.bridge.0 - 4.0, 0.5);
+        // the deep stream: a jump for the rope swing, the rope marked
+        let (mut ch, p) = at(1, &world, ch.deep.0 - 4.0, 0.5);
         ch.slots[GAPS[0]].filled = true;
-        assert_eq!(hint(&ch, &world, &p), Some(Hint::Rest));
-        // the last brook with no stone on this side: back for the one by the posts
-        let edge2 = crossing(&world, BROOK2_X).0;
-        let (mut ch, p) = at(1, &world, edge2 - 1.0, 3.0);
+        let c = ch.hint(&world, &p).unwrap();
+        assert_eq!(c.hint, Hint::Jump);
+        assert!(c.mark.is_some());
+    }
+
+    /// The rope swing, by its hints alone: a jump for the rope from the bank, leaning
+    /// the way the arrows say, and letting go when told to, carries him over.
+    #[test]
+    fn the_swing() {
+        let world = world();
+        let start = crate::player::Player::standing(crate::chapter::DEEP_X - 60.0, &world);
+        let mut ch = Chapter::new(1, &world, &start);
+        (ch.act, ch.moved, ch.veil) = (Act::Present, true, 0.0);
         ch.slots[GAPS[0]].filled = true;
-        ch.seen_last_brook = true;
-        assert_eq!(hint(&ch, &world, &p), Some(Hint::Toward(-1)));
-        // and on the far bank of the stream, lie down to remember the bridge again
-        let (mut ch, p) = at(1, &world, ch.bridge.1 + 4.0, 0.5);
-        ch.slots[GAPS[0]].filled = true;
-        ch.seen_last_brook = true;
-        assert_eq!(hint(&ch, &world, &p), Some(Hint::Rest));
+        ch.kite.state = KiteState::Away;
+        let mut p = start;
+        p.auto_rest = false;
+        let mut flecks = crate::fx::Flecks::default();
+        let dt = 1.0 / 60.0;
+        let (mut t, mut held) = (0.0, false);
+        while t < 40.0 && !(p.x > ch.deep.1 && p.jump.is_none() && ch.dry(&world, p.x)) {
+            t += dt;
+            let (dx, jump) = match ch.hint(&world, &p).map(|c| c.hint) {
+                Some(Hint::Toward(d)) => (d, false),
+                Some(Hint::Jump) => (1, true),
+                _ => (1, false),
+            };
+            let (dx, jump, _) = ch.input(&p, dx, jump, false);
+            let prev = p.x;
+            p.update(dt, dx, &world, jump);
+            ch.update(dt, (false, false), prev, &mut p, &world, &mut flecks);
+            held |= ch.swing.is_some_and(|s| s.held);
+        }
+        assert!(held, "he caught the rope");
+        assert!(p.x > ch.deep.1, "over the deep stream by the swing, at {:.1} after {t:.1}s", p.x);
     }
 
     #[test]

@@ -484,6 +484,43 @@ impl Game {
             }
             dot(d, x - (len as f64 * 0.5).round(), top - len as f64 - 1.0, P::COAT_R[1]); // the snapped tip
         }
+        // the boulders: round grey rocks, mossy on top, lit from the upper left; one
+        // pushed into the water sits in it, its top level with the bank
+        for (bi, b) in w.boulders.iter().enumerate() {
+            let (x0, x1) = ((b.x - b.half).round() as i64, (b.x + b.half).round() as i64);
+            for xi in x0..=x1 {
+                let x = xi as f64;
+                let u = ((x - b.x) / b.half).clamp(-1.0, 1.0);
+                let ground = feet(x) + 1.0;
+                let (top, n) = if b.sunk {
+                    (ground, 3) // just its top, and the water round it
+                } else {
+                    let hc = (b.h * (1.0 - u.powi(6)).max(0.0).sqrt()).round().max(2.0);
+                    (ground - hc, hc as i64 + 1)
+                };
+                let sun = lit(x, top);
+                for r in 0..=n {
+                    let y = top + r as f64;
+                    let v = r as f64 / n.max(1) as f64;
+                    let crack = hash(xi.div_euclid(3) + bi as i64 * 7, r / 2, 98) < 0.12 && r > 1;
+                    let col = if r == 0 {
+                        if hash(xi, bi as i64, 99) < 0.6 { P::MOSS_R[if sun { 1 } else { 2 }] } else { P::STONE_R[if sun { 0 } else { 1 }] }
+                    } else if v > 0.85 && !b.sunk {
+                        P::BG0 // where it sits on the ground
+                    } else if crack {
+                        P::STONE_R[4]
+                    } else {
+                        // lighter on the sunny left, darker down and to the right
+                        let k = (1.0 + v * 2.0 + u * 0.8 + if sun { 0.0 } else { 0.7 }).round().clamp(0.0, 4.0);
+                        P::STONE_R[k as usize]
+                    };
+                    dot(d, x, y, col);
+                }
+                if b.sunk && (xi == x0 || xi == x1) {
+                    dot(d, x + if xi == x0 { -1.0 } else { 1.0 }, ground + 1.0, P::MIST); // the water round it
+                }
+            }
+        }
         // the kite, set down in the leaves
         let k = &ch.kite;
         let laid = k.state == KiteState::Dropped && k.moving.is_none();
@@ -526,53 +563,84 @@ impl Game {
         }
     }
 
-    /// The old footbridge over the deep stream: its posts broken off short on both
-    /// banks, and while he remembers it the deck between them, dithered in and out
-    /// with the memory.
-    fn draw_bridge(&self, d: &mut Vec<Draw>, to_screen: &dyn Fn(f64, f64) -> (i32, i32), s: i32) {
-        let ch = &self.chapter;
-        let (a, b) = ch.bridge;
-        let (x0, x1) = (a.floor() as i64 - 3, b.ceil() as i64 + 3);
+    /// The old tree on the bank of the deep stream: a thick, leaning trunk, one long
+    /// branch reaching out over the water, and the rope swing hanging from it.
+    fn draw_swing(&self, d: &mut Vec<Draw>, to_screen: &dyn Fn(f64, f64) -> (i32, i32), s: i32) {
+        let Some(sw) = self.chapter.swing else { return };
         let feet = |x: f64| (self.world.path_y(x) + FOOT_Y).round();
         let dot = |d: &mut Vec<Draw>, x: f64, y: f64, col: Rgb| {
-            let (sx, sy) = to_screen(x, y);
+            let (sx, sy) = to_screen(x.round(), y.round());
             d.push(Draw::Rect { x: sx, y: sy, w: s, h: s, col });
         };
-        let level = if ch.bridge_up() { ch.ghost_level() } else { 0 };
-        if level > 0 {
-            let frac = level as f32 / sprites::GHOST_LEVELS as f32;
-            for xi in x0..=x1 {
-                let x = xi as f64;
-                let y = feet(x);
-                let lit = self.world.sun(x, y) > 0.35;
-                let seam = xi.rem_euclid(4) == 0;
-                for dy in -3..=2i64 {
-                    if bayer(xi, y as i64 + dy) >= frac {
+        let hash = crate::lighting::ihash;
+        // the trunk, standing a little up the bank (behind the path), leaning out
+        let (tx, base) = (sw.tree_x, feet(sw.tree_x) - 3.0);
+        let top = sw.py - 10.0;
+        let rows = (base - top) as i64;
+        for k in 0..=rows {
+            let y = base - k as f64;
+            let lean = (k as f64 * 0.06).round();
+            let wdt = if k < 4 { 7 } else if k < rows - 12 { 5 } else { 4 };
+            for i in 0..wdt {
+                let col = if i == 0 {
+                    P::COAT_R[1] // lit from the upper left
+                } else if i == wdt - 1 {
+                    P::COAT_R[4]
+                } else if hash(i, k / 3, 101) < 0.2 {
+                    P::COAT_R[4] // furrows in the bark
+                } else {
+                    P::COAT_R[3]
+                };
+                dot(d, tx - (wdt / 2) as f64 + i as f64 + lean, y, col);
+            }
+        }
+        // the branch: from high on the trunk out over the water, past where the rope hangs
+        let (bx0, by0) = (tx + 2.0 + (rows as f64 * 0.06).round(), sw.py - 6.0);
+        let (bx1, by1) = (sw.px + 5.0, sw.py - 1.0);
+        let n = (bx1 - bx0).abs().ceil() as i64;
+        for i in 0..=n {
+            let u = i as f64 / n as f64;
+            let (x, y) = (bx0 + (bx1 - bx0) * u, by0 + (by1 - by0) * u - (u * std::f64::consts::PI).sin() * 3.0);
+            let thick = if u < 0.5 { 2 } else { 1 };
+            for j in 0..=thick {
+                dot(d, x, y + j as f64, if j == 0 { P::COAT_R[2] } else { P::COAT_R[4] });
+            }
+        }
+        // leaves: dark clumps round the top of the trunk and along the branch
+        let crown = [
+            (tx - 2.0, top - 9.0, 10.0),
+            (tx + 10.0, top - 5.0, 8.0),
+            (tx - 13.0, top - 1.0, 7.0),
+            (tx + 2.0, top + 4.0, 7.0),
+            ((bx0 + bx1) / 2.0, by0 - 6.0, 6.0),
+            (bx1 - 5.0, by1 - 5.0, 5.0),
+        ];
+        for (cx, cy, r) in crown {
+            let ri = r as i64;
+            for dy in -ri..=ri {
+                for dx in -ri - 2..=ri + 2 {
+                    let q = (dx as f64 / (r + 2.0)).powi(2) + (dy as f64 / r).powi(2);
+                    let (x, y) = (cx + dx as f64, cy + dy as f64);
+                    if q > 1.0 || (hash(x as i64, y as i64, 102) as f64) < 0.25 * q {
                         continue;
                     }
-                    let col = if dy == 2 {
-                        P::COAT_R[4] // the shadowed edge
-                    } else if seam {
-                        P::COAT_R[3]
-                    } else if dy == -3 {
-                        P::COAT_R[if lit { 0 } else { 1 }]
-                    } else {
-                        P::COAT_R[if lit { 1 } else { 2 }]
-                    };
-                    dot(d, x, y + dy as f64, col);
+                    // a broad-leaved tree among the pines: lighter, lit on its upper left
+                    let lit = dx + dy < -ri / 2;
+                    let col = if lit && q < 0.7 { P::M2 } else if lit { P::M1 } else if q > 0.7 { P::D3 } else { P::D4 };
+                    dot(d, x, y, col);
                 }
             }
         }
-        // the posts, one each side of the path at both ends, broken off short
-        for x in [x0, x1] {
-            let y = feet(x as f64);
-            for (side, h) in [(-4.0, 4), (3.0, 3)] {
-                for k in 0..h {
-                    let yy = y + side - k as f64;
-                    dot(d, x as f64, yy, if k == h - 1 { P::COAT_R[2] } else { P::COAT_R[3] });
-                    dot(d, x as f64 + 1.0, yy, P::COAT_R[4]);
-                }
-            }
+        // the rope, from the branch to its knotted end (or his hands)
+        let (ex, ey) = sw.end();
+        let n = (sw.py - ey).abs().max((sw.px - ex).abs()).ceil() as i64;
+        for i in 0..=n {
+            let u = i as f64 / n as f64;
+            dot(d, sw.px + (ex - sw.px) * u, sw.py + (ey - sw.py) * u, P::SHOE_R[1]);
+        }
+        if !sw.held {
+            dot(d, ex, ey + 1.0, P::SHOE_R[2]); // the knot at the end
+            dot(d, ex + 1.0, ey + 1.0, P::SHOE_R[3]);
         }
     }
 
@@ -705,18 +773,10 @@ impl Game {
             let c = self.sprite(Sprite::Prop(Prop::KiteShadow));
             d.push(Draw::Sprite { sprite: Sprite::Prop(Prop::KiteShadow), x: sx, y: sy, w: c.w * s, h: c.h * s, alpha: a });
         }
-        let remembered = ch.remembered_slot();
         for (i, sl) in ch.slots.iter().enumerate() {
-            if sl.filled || remembered == Some(i) {
+            if sl.filled {
                 let (sx, sy) = to_screen(sl.x - 3.0, sl.y - 1.0);
-                let mut stone = big(self, Sprite::Prop(Prop::StepStone), sx, sy);
-                if !sl.filled {
-                    // there again only while he remembers it
-                    if let Draw::Sprite { alpha, .. } = &mut stone {
-                        *alpha = (255.0 * ch.ghost_level() as f64 / sprites::GHOST_LEVELS as f64) as u8;
-                    }
-                }
-                d.push(stone);
+                d.push(big(self, Sprite::Prop(Prop::StepStone), sx, sy));
                 // the brook breaking round it
                 let ph = ((t * 3.0 + i as f64 * 1.7) as i64).rem_euclid(3);
                 px(P::MIST)(&mut d, to_screen(sl.x - 4.0 - (ph == 0) as i32 as f64, sl.y + 2.0));
@@ -727,13 +787,14 @@ impl Game {
             }
         }
         if ch.num == 1 {
-            self.draw_bridge(&mut d, &to_screen, s);
+            self.draw_swing(&mut d, &to_screen, s);
         } else {
             self.draw_wood(&mut d, &to_screen, s);
         }
         for (i, st) in ch.stones.iter().enumerate() {
             if st.at == StoneAt::Ground {
-                let (sx, sy) = to_screen(st.x - 2.0, st.y - 2.0);
+                // (on top of a boulder, as high up as it is)
+                let (sx, sy) = to_screen(st.x - 2.0, st.y - st.z - 2.0);
                 d.push(big(self, Sprite::Prop(Prop::Rock), sx, sy));
                 // a glint now and then when he comes near: something could be done with it
                 let near = (st.x - self.player.x).abs() < 40.0 && !self.player.carrying;
@@ -779,14 +840,22 @@ impl Game {
         let p = &self.player;
         if matches!(ch.act, Act::Past | Act::Cut) {
             let c = &ch.companion;
-            let cy = c.y - BESIDE;
+            // beside him at his own depth while they come to hold him, not up behind him
+            let close = if ch.crying() { 1.0 - ((c.x - p.x).abs() - 7.0).clamp(0.0, 20.0) / 20.0 } else { 0.0 };
+            let cy = c.y - BESIDE * (1.0 - close);
             let lying = c.lying_down() || ch.boost;
             let sh = Sprite::Shadow(if lying { 2 } else { 0 });
             let shc = self.sprite(sh);
             let (sx, sy) = to_screen(c.x + if lying { 2.0 } else { 0.5 }, cy + 0.5);
             d.push(Draw::Sprite { sprite: sh, x: sx - shc.w * s / 2, y: sy - shc.h * s / 2, w: shc.w * s, h: shc.h * s, alpha: 255 });
             // down on their hands and knees under the pine, for him to climb on
-            let (pose, fi) = if ch.boost { (Pose::Stoop, 0) } else { c.frame() };
+            let (pose, fi) = if ch.boost {
+                (Pose::Stoop, 0)
+            } else if ch.comforting() && c.kneel > 0.0 {
+                (Pose::Hold, ((t / 1.6) as usize) % 2) // kneeling, an arm round him
+            } else {
+                c.frame()
+            };
             let (ax, ay) = to_screen(c.x - sprites::ADULT_ANCHOR.0, cy - sprites::ADULT_ANCHOR.1);
             d.push(big(self, Sprite::Adult(c.facing_right, self.light_at(c.x, cy), pose, fi), ax, ay));
         }
@@ -859,7 +928,13 @@ impl Game {
             });
         }
 
-        let (pose, fi) = p.frame();
+        // the kite torn, sitting in the grass crying: his shoulders heave with each sob,
+        // slower as the other one holds him
+        let crying = ch.crying();
+        let cry_t = ch.cry.unwrap_or(0.0);
+        let sob_rate = if ch.comforting() { 1.4 } else { 2.4 };
+        let sob = crying && (cry_t * sob_rate).fract() < 0.3;
+        let (pose, fi) = if crying && cry_t > 0.5 { (Pose::Cry, sob as usize) } else { p.frame() };
         let (bx, by) = to_screen(p.x - sprites::ANCHOR.0, p.y - p.z + p.wade - sprites::ANCHOR.1);
         let light = self.light_at(p.x, p.y);
         let arriving = k.moving.filter(|m| !m.to_ground);
@@ -878,6 +953,16 @@ impl Game {
             pixel_line(&mut d, &pts, P::SHOE_R[2]);
         }
         d.push(big(self, Sprite::Boy(p.facing_right, light, pose, fi), bx, by));
+        if crying && cry_t > 0.8 && cry_t < chapter::CRY - 1.5 {
+            // tears dripping from under his hands, one after another
+            let dir = if p.facing_right { 1.0 } else { -1.0 };
+            let (ex, ey) = (p.x + dir * 3.0, p.y - 5.0 + sob as i32 as f64);
+            for k in 0..2 {
+                let u = (cry_t * 0.8 + k as f64 * 0.5).fract();
+                let (tx, ty) = (ex + dir * k as f64 * 0.5, ey + u * 4.0);
+                px([176, 206, 222])(&mut d, to_screen(tx.round(), ty.round()));
+            }
+        }
         if held_kite {
             // its tail hangs down beside his legs, swinging as he walks
             let sway = (t * 2.2).sin() * 0.8 - p.vx * 0.04;
