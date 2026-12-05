@@ -155,6 +155,34 @@ pub fn extend(shape: &mut Shape, seed: i64) {
     shape.dark = Some(DARK);
 }
 
+/// At take-off beside something too high to step onto (from x0 to x1, h high): a jump
+/// up onto it, his arms up for the top; or, too high from here, straight up against it.
+/// Returns whether there was something to aim at.
+pub(crate) fn aim_onto(player: &mut Player, x0: f64, x1: f64, h: f64) -> bool {
+    let dir = if player.want_dir() != 0 { player.want_dir() as f64 } else if player.facing_right { 1.0 } else { -1.0 };
+    let base = player.z;
+    let face = if dir > 0.0 { x0 } else { x1 };
+    let d = (face - player.x) * dir;
+    if !(-0.5..12.0).contains(&d) || base >= h - 1.0 {
+        return false;
+    }
+    let rise = h - base + 1.0;
+    player.climb = true; // arms up for the top of it
+    if rise > JUMP_H {
+        player.vx = 0.0; // too high from here: he only jumps up against it
+        return true;
+    }
+    let to_x = if dir > 0.0 { (x0 + 6.0).min(x1 - 1.0) } else { (x1 - 6.0).max(x0 + 1.0) };
+    let v = (2.0 * GRAVITY * rise).sqrt();
+    // time until he comes down onto the top: base + v t - g t^2 / 2 = h
+    let drop = (v * v + 2.0 * GRAVITY * (base - h)).max(0.0).sqrt();
+    let t = (v + drop) / GRAVITY;
+    player.vz = -v;
+    player.vx = (to_x - player.x) / t;
+    player.guided = true;
+    true
+}
+
 /// He comes in from the meadow, standing at the edge of the trees.
 pub fn start_player(world: &World) -> Player {
     let mut p = Player::standing(AT - 20.0, world);
@@ -487,32 +515,15 @@ impl Chapter {
     /// At take-off by the trunk: up onto it from a stone, or (too high) straight up and
     /// down again. Returns whether the trunk was there to aim at.
     pub(crate) fn aim_at_log(&self, player: &mut Player) -> bool {
-        let dir = if player.want_dir() != 0 { player.want_dir() as f64 } else if player.facing_right { 1.0 } else { -1.0 };
-        let base = player.z;
         let l = self.w().trunk;
-        let face = if dir > 0.0 { l.x0 } else { l.x1 };
-        let d = (face - player.x) * dir;
-        if !(-0.5..12.0).contains(&d) || base >= l.h - 1.0 {
-            return false;
-        }
         if player.vx.abs() < 1.0 && player.want_dir() == 0 {
-            return true; // a jump on the spot, beside it
+            // a jump on the spot, beside it, goes straight up
+            let dir = if player.facing_right { 1.0 } else { -1.0 };
+            let face = if dir > 0.0 { l.x0 } else { l.x1 };
+            let d = (face - player.x) * dir;
+            return (-0.5..12.0).contains(&d) && player.z < l.h - 1.0;
         }
-        let rise = l.h - base + 1.0;
-        player.climb = true; // arms up for the top of it
-        if rise > JUMP_H {
-            player.vx = 0.0; // too high from here: he only jumps up against it
-            return true;
-        }
-        let to_x = if dir > 0.0 { l.x0 + 6.0 } else { l.x1 - 6.0 };
-        let v = (2.0 * GRAVITY * rise).sqrt();
-        // time until he comes down onto the top: base + v t - g t^2 / 2 = h
-        let drop = (v * v + 2.0 * GRAVITY * (base - l.h)).max(0.0).sqrt();
-        let t = (v + drop) / GRAVITY;
-        player.vz = -v;
-        player.vx = (to_x - player.x) / t;
-        player.guided = true;
-        true
+        aim_onto(player, l.x0, l.x1, l.h)
     }
 
     /// Where a stone he sets down here goes: snug against the trunk, to step up on.

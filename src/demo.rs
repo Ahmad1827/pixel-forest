@@ -68,7 +68,7 @@ enum Wood {
 pub struct Autopilot {
     step: Step,
     wood: Wood,
-    /// the launch has been tried once (pulled too soon)
+    /// under the kite in the pine, he has tried a jump from the ground
     tried: bool,
     since: f64,
     last_t: f64,
@@ -433,27 +433,6 @@ impl Autopilot {
                     self.snap("01_the_kite_goes_up");
                     self.go(Step::RestTogether, t);
                 }
-                if ch.handed && !ch.kite_up {
-                    // the launch: out with the string, and the first time pull before the
-                    // wind (it falls, and they fetch it); then wait for the wind, and run
-                    if let Some(f) = ch.fetch {
-                        self.tried = true;
-                        self.snap("00e_pulled_too_soon");
-                        if f == chapter::Fetch::Picking {
-                            self.snap("00f_they_fetch_it");
-                        }
-                        return (0, false, false);
-                    }
-                    if ch.air.is_some() {
-                        self.snap("00h_run_with_it");
-                        return (1, false, false);
-                    }
-                    let taut = ch.string_taut(p);
-                    if taut {
-                        self.snap("00g_waiting_for_the_wind");
-                    }
-                    return (if taut && self.tried { 0 } else { 1 }, false, false);
-                }
                 // dawdle a moment halfway, so they wait
                 let dawdle = p.x < 90.0 && p.x > 70.0 && self.since < 8.0;
                 (if dawdle { 0 } else { -1 }, false, false)
@@ -464,6 +443,39 @@ impl Autopilot {
                 }
                 if ch.act == Act::Present {
                     self.go(Step::Wake, t);
+                }
+                // the kite in the pine: once they are down on their hands and knees under it,
+                // a jump from the ground first (too high), then up onto their back, and up
+                let snagged = k.state == KiteState::Snagged || k.state == KiteState::Flying && k.leg == 4;
+                if snagged {
+                    self.snap("01a_caught_in_the_pine");
+                    if !ch.boost {
+                        // under it first, and a jump from the ground: too high
+                        if !self.tried && k.state == KiteState::Snagged {
+                            let dx = toward(chapter::HILL_KITE_X);
+                            if dx == 0 && grounded {
+                                self.tried = true;
+                                return (0, true, false);
+                            }
+                            return (dx, false, false);
+                        }
+                        return (if p.jump.is_some() { 0 } else { toward(chapter::BOOST_X - 14.0) }, false, false);
+                    }
+                    self.snap("01c_they_give_him_a_boost");
+                    let c = ch.companion.x;
+                    if p.z > 5.0 {
+                        self.snap("01d_on_their_back");
+                        return (0, grounded && p.clamber == 0.0, false);
+                    }
+                    // beside them (either side), a jump up onto their back
+                    if (p.x - c).abs() < 12.0 {
+                        let dx = if c > p.x { 1 } else { -1 };
+                        return (dx, grounded, false);
+                    }
+                    return (toward(c - 9.0), false, false);
+                }
+                if k.state == KiteState::Carried {
+                    self.snap("01e_got_it_down");
                 }
                 // play about with the kite until the other one sits down, then go and lie by them
                 if ch.resting && ch.companion.state != State::Walking {

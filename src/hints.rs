@@ -215,49 +215,52 @@ mod tests {
         ch.hint(world, p).map(|c| c.hint)
     }
 
-    /// The opening: the launch together (pulling before the wind drops it, and they
-    /// fetch it; waiting for the wind and running puts it up), then walking into the edge
-    /// of the hilltop, the wind dies, they lie down, and he is told to lie beside them.
+    /// The opening, played by the hints alone: up the hill, the kite up, a gust takes it
+    /// into the pine, out of reach from the ground but not from the other one's back; got
+    /// down, they lie back in the grass, and he lies down beside them.
     #[test]
     fn opening() {
         let mut g = crate::render::Game::new(SEED, 1);
         let dt = 1.0 / 60.0;
-        let mut step = |g: &mut crate::render::Game, dx: i32| {
+        let (mut dir, mut cool, mut jumped_from_ground, mut in_that_jump) = (-1, 0.0, false, false);
+        while g.chapter.act == Act::Past && g.t < 150.0 {
             g.t += dt;
-            g.step(dt, dx, false, false, false);
-        };
-        while !g.chapter.handed && g.t < 60.0 {
-            step(&mut g, -1); // up the hill with them
-        }
-        // out with the string, and on pulling it before the wind: it falls
-        while g.chapter.fetch.is_none() && g.chapter.air.is_none() && g.t < 80.0 {
-            step(&mut g, 1);
-        }
-        assert!(g.chapter.fetch.is_some(), "pulled with no wind, it falls");
-        while g.chapter.fetch.is_some() && g.t < 100.0 {
-            step(&mut g, 0);
-        }
-        // out until it is tight, told to wait for the wind; and when they let go, run
-        let mut waited = false;
-        while !g.chapter.kite_up && g.t < 140.0 {
-            let taut = g.chapter.string_taut(&g.player);
-            if taut {
-                waited |= g.chapter.hint(&g.world, &g.player).map(|c| c.hint) == Some(Hint::Wind);
+            cool -= dt;
+            let (mut dx, mut jump, mut lie) = (0, false, false);
+            let p = &g.player;
+            match g.chapter.hint(&g.world, p).map(|c| c.hint) {
+                Some(Hint::Toward(d)) => (dir, dx) = (d, d),
+                Some(Hint::Walk) => dx = dir,
+                Some(Hint::Jump) if cool <= 0.0 => {
+                    jump = true;
+                    dx = if p.z > 5.0 { 0 } else if g.chapter.companion.x > p.x { 1 } else { -1 };
+                    cool = 1.0;
+                }
+                Some(Hint::Rest) if cool <= 0.0 => (lie, cool) = (true, 1.0),
+                _ => {}
             }
-            let dx = if g.chapter.air.is_some() || !taut { 1 } else { 0 };
-            step(&mut g, dx);
-        }
-        assert!(g.chapter.kite_up && waited);
-        let mut told = None;
-        for _ in 0..(16.0 / dt) as usize {
-            step(&mut g, 1); // on into the right edge, holding on
-            if let Some(c) = g.chapter.hint(&g.world, &g.player) {
-                told = Some(c.hint);
+            // a try from the ground first, right under it: it does not reach
+            let k = &g.chapter.kite;
+            if k.state == KiteState::Snagged && !g.chapter.boost && !jumped_from_ground {
+                let to = crate::chapter::HILL_KITE_X;
+                dx = if (p.x - to).abs() < 1.0 { 0 } else if to > p.x { 1 } else { -1 };
+                if dx == 0 && p.jump.is_none() {
+                    (jump, jumped_from_ground, in_that_jump) = (true, true, true);
+                }
+            }
+            g.step(dt, dx, jump, false, lie);
+            if in_that_jump {
+                assert_eq!(g.chapter.kite.state, KiteState::Snagged, "out of reach from the ground");
+                in_that_jump = g.player.jump.is_some() || g.player.z > 0.0;
             }
         }
-        assert!(g.chapter.resting, "the wind dies, and they lie down");
-        assert!(matches!(told, Some(Hint::Rest | Hint::Toward(-1))), "{told:?}");
-        // and at the water's edge, holding the key into it, the way to the stone shows
+        assert!(jumped_from_ground);
+        assert_eq!(g.chapter.act, Act::Cut, "the opening plays through on its hints");
+    }
+
+    #[test]
+    fn at_the_water() {
+        // at the water's edge, holding the key into it, the way to the stone shows
         let world = world();
         let edge = crossing(&world, STREAM_X).0;
         let (mut ch, mut p) = at(1, &world, edge - 1.0, 0.0);
