@@ -31,10 +31,16 @@ fn main() {
             match cue.map(|c| c.hint) {
                 Some(Hint::Toward(d)) => { dir = d; dx = d; }
                 Some(Hint::Walk) => dx = dir,
-                Some(Hint::Wind) => dx = 0, // wait for it
                 Some(Hint::Rest) => if cool <= 0.0 { lie = true; cool = 1.0 },
                 Some(Hint::Take | Hint::Put) => if cool <= 0.0 { act = true; cool = 1.0 },
-                Some(Hint::Jump) => if cool <= 0.0 { jump = true; dx = if g.player.facing_right { 1 } else { -1 }; cool = 1.0 },
+                Some(Hint::Jump) => if cool <= 0.0 {
+                    jump = true;
+                    // up onto the other one's back (toward them), or on over the water
+                    let c = &ch.companion;
+                    let by_them = ch.boost && g.player.z < 5.0;
+                    dx = if g.player.z > 5.0 { 0 } else if by_them { if c.x > g.player.x { 1 } else { -1 } } else if g.player.facing_right { 1 } else { -1 };
+                    cool = 1.0
+                },
                 None => dx = if ch.act == Act::Present && cool <= 0.0 { dir } else { 0 },
             }
         }
