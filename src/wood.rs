@@ -32,7 +32,7 @@
 //! The pace is slow, and nothing is timed tightly: the puzzles are in what to do, and in
 //! what order.
 
-use crate::chapter::{feet_y, Act, Chapter, Echo, GhostView, Hint, Kite, KiteState, Pending, Slot, Stone, StoneAt};
+use crate::chapter::{feet_y, Act, Chapter, Echo, GhostView, Kite, KiteState, Pending, Slot, Stone, StoneAt};
 use crate::player::{Jump, Player, State, GRAVITY, JUMP_H, KNEEL_TIME, SPEED};
 use crate::sprites::{Pose, GHOST_LEVELS};
 use crate::world::{smoothstep, Shape, Stream, World};
@@ -236,7 +236,7 @@ impl Chapter {
     }
 
     /// The kite set down at the edge of the ravine, the other one kneeling beside it.
-    fn left_at_ravine(&self) -> bool {
+    pub(crate) fn left_at_ravine(&self) -> bool {
         let r = self.w().ravine;
         self.kite.state == KiteState::Dropped && self.kite.x > r.0 - 40.0 && self.kite.x < r.0 + 2.0
     }
@@ -592,86 +592,6 @@ impl Chapter {
             }
             _ => {}
         }
-    }
-
-    /// Wordless hints in the wood: fewer, and later, than in the meadow.
-    pub(crate) fn hint_wood(&self, world: &World, player: &Player) -> Option<(Hint, f64, f64)> {
-        let over = (player.x, player.y - player.z - 24.0);
-        let up = matches!(player.state, State::Standing | State::Walking) && player.jump.is_none() && player.kneel == 0.0;
-        if self.veil > 0.6 || !up || self.watching_kite_go() {
-            return None;
-        }
-        let w = self.w();
-        let x = player.x;
-        if !self.moved {
-            return (self.t > 6.0).then_some((Hint::Walk, over.0, over.1));
-        }
-        let dir = if player.facing_right { 1.0 } else { -1.0 };
-        let edge = self.dry(world, x) && !self.dry(world, x + 5.0);
-        // carrying a stone
-        if player.carrying && !self.held_kite {
-            let at_gap = CREEK_GAPS.iter().any(|&k| {
-                let s = &self.slots[k];
-                !s.filled && (s.x - x) * dir > 0.0 && (s.x - x).abs() < 26.0
-            });
-            if at_gap && !self.dry(world, x + dir * 6.0) {
-                return Some((Hint::Act, over.0, over.1));
-            }
-            if self.against_log(x, dir).is_some() && player.idle > 0.6 {
-                return Some((Hint::Act, over.0, over.1));
-            }
-            return None;
-        }
-        // the kite in his arms, at water he cannot jump
-        if self.held_kite {
-            if edge && x > WINDY.0 && x < WINDY.1 && player.idle > 2.5 {
-                return Some((Hint::Rest, over.0, over.1)); // lie down here, where the wind gets in
-            }
-            let at_ravine = edge && (x - w.ravine.0).abs() < 6.0;
-            return (at_ravine && player.idle > 3.0).then_some((Hint::Act, over.0, over.1));
-        }
-        // a hop over water
-        if edge && self.footing_ahead(world, x, 1.0).is_some() {
-            return Some((Hint::Jump, over.0, over.1));
-        }
-        // out on a stepping stone with nowhere to hop: back to the bank, to remember
-        let in_creek = x > w.creek.0 && x < w.creek.1 && world.water(x, feet_y(world, x)) > 0.0;
-        if in_creek && player.idle > 2.0 {
-            return Some((Hint::Toward(-1), over.0, over.1));
-        }
-        // the creek
-        if edge && (x - w.creek.0).abs() < 4.0 && player.idle > 1.5 {
-            let stone = self.stones.iter().find(|s| s.at == StoneAt::Ground && (s.x - x).abs() < 60.0);
-            if let (Some(s), false) = (stone, self.slots[CREEK_GAPS[0]].filled) {
-                return Some((Hint::Act, s.x, s.y - 9.0));
-            }
-            return Some((Hint::Rest, over.0, over.1));
-        }
-        // the trunk
-        let trunk = w.trunk;
-        let stone_at_trunk = self.stones.iter().any(|s| s.at == StoneAt::Ground && (s.x - (trunk.x0 - 3.0)).abs() < 2.0);
-        if stone_at_trunk && (x - (trunk.x0 - 3.0)).abs() < 3.5 && player.z > 1.0 {
-            return Some((Hint::Jump, over.0, over.1));
-        }
-        if !stone_at_trunk && (x - trunk.x0).abs() < 8.0 && player.z < 1.0 && player.idle > 6.0 {
-            return Some((Hint::Toward(-1), over.0, over.1)); // nothing here to climb on
-        }
-        if self.kite.state == KiteState::Snagged && player.z > trunk.h - 1.0 && (x - HANG_X).abs() < 10.0 && player.idle > 1.0 {
-            return Some((Hint::Jump, over.0, over.1));
-        }
-        // the dark, without the kite
-        if (x - w.dark.0).abs() < 6.0 && player.idle > 3.0 && self.kite.state == KiteState::Snagged {
-            return Some((Hint::Toward(-1), over.0, over.1));
-        }
-        // a stone worth lifting out of the creek, once he has seen the trunk
-        let held_or_beyond = self.stones.iter().any(|s| s.at == StoneAt::Held || s.at == StoneAt::Ground && s.x > w.creek.1);
-        if w.seen_trunk && !held_or_beyond {
-            let b = &self.slots[3];
-            if b.filled && x > w.creek.1 && x < w.creek.1 + 30.0 {
-                return Some((Hint::Act, b.x, b.y - 9.0));
-            }
-        }
-        None
     }
 }
 

@@ -881,34 +881,59 @@ impl Game {
                 .collect();
             pixel_line(&mut d, &pts, P::SHOE_R[2]);
         }
-        if let Some((hint, hx, hy)) = ch.hint(&self.world, p) {
+        if let Some(cue) = ch.hint(&self.world, p) {
             if (t * 0.8).fract() < 0.78 {
-                // no words: a small picture says what can be done
+                // no words: a small picture says what can be done, and an arrow bobs over
+                // the thing it is about
                 const ARROW: [&str; 5] = ["#..", "##.", "###", "##.", "#.."];
                 const KEY_C: [&str; 9] = ["#######", "#.....#", "#..##.#", "#.#...#", "#.#...#", "#.#...#", "#..##.#", "#.....#", "#######"];
-                const KEY: [&str; 9] = ["#######", "#.....#", "#.###.#", "#.#...#", "#.##..#", "#.#...#", "#.###.#", "#.....#", "#######"];
+                const KEY_E: [&str; 9] = ["#######", "#.....#", "#.###.#", "#.#...#", "#.##..#", "#.#...#", "#.###.#", "#.....#", "#######"];
                 const SPACE: [&str; 5] = ["#############", "#...........#", "#...........#", "#.#.......#.#", "#############"];
-                let stamp = |d: &mut Vec<Draw>, rows: &[&str], cx: f64, cy: f64, flip: bool| {
-                    let w = rows[0].len() as f64;
-                    let (x0, y0) = ((cx - (w / 2.0).floor()).round(), (cy - rows.len() as f64).round());
-                    for (j, row) in rows.iter().enumerate() {
-                        for (i, ch) in row.chars().enumerate() {
-                            if ch == '#' {
-                                let i = if flip { w as usize - 1 - i } else { i };
-                                px(P::FLOWER)(d, to_screen(x0 + i as f64, y0 + j as f64));
+                // what the key does: lie down, take up, set down, jump up and over
+                const LIE: [&str; 3] = ["##.......", "##.######", "...######"];
+                const UP: [&str; 6] = ["..#..", ".###.", "#.#.#", "..#..", "..#..", "..#.."];
+                const DOWN: [&str; 6] = ["..#..", "..#..", "..#..", "#.#.#", ".###.", "..#.."];
+                const HOP: [&str; 5] = ["..###..", ".#...#.", "#.....#", "#.....#", "......."];
+                const MARK: [&str; 3] = ["#####", ".###.", "..#.."];
+                // a row of pictures side by side, centred on cx, standing on cy, each drawn
+                // over a dark shadow so it reads on sunlit grass and in the dark wood alike
+                let stamp = |d: &mut Vec<Draw>, parts: &[(&[&str], bool)], cx: f64, cy: f64| {
+                    let gap = 2.0;
+                    let total: f64 = parts.iter().map(|(r, _)| r[0].len() as f64).sum::<f64>() + gap * (parts.len() as f64 - 1.0);
+                    let mut x0 = (cx - (total / 2.0).floor()).round();
+                    for &(rows, flip) in parts {
+                        let w = rows[0].len();
+                        let y0 = (cy - rows.len() as f64).round();
+                        for (shade, off) in [(P::INK, 1.0), (P::FLOWER, 0.0)] {
+                            for (j, row) in rows.iter().enumerate() {
+                                for (i, c) in row.chars().enumerate() {
+                                    if c == '#' {
+                                        let i = if flip { w - 1 - i } else { i };
+                                        px(shade)(d, to_screen(x0 + i as f64 + off, y0 + j as f64 + off));
+                                    }
+                                }
                             }
                         }
+                        x0 += w as f64 + gap;
                     }
                 };
-                match hint {
+                let (hx, hy) = (cue.x, cue.y);
+                match cue.hint {
                     Hint::Walk => {
-                        stamp(&mut d, &ARROW, hx + 5.0, hy, false);
-                        stamp(&mut d, &ARROW, hx - 5.0, hy, true);
+                        stamp(&mut d, &[(&ARROW, true), (&ARROW, false)], hx, hy);
                     }
-                    Hint::Toward(dir) => stamp(&mut d, &ARROW, hx + 5.0 * dir as f64, hy, dir < 0),
-                    Hint::Rest => stamp(&mut d, &KEY_C, hx, hy, false),
-                    Hint::Act => stamp(&mut d, &KEY, hx, hy, false),
-                    Hint::Jump => stamp(&mut d, &SPACE, hx, hy, false),
+                    Hint::Toward(dir) => {
+                        // two arrows, pointing on the way
+                        stamp(&mut d, &[(&ARROW, dir < 0), (&ARROW, dir < 0)], hx + 3.0 * dir as f64, hy);
+                    }
+                    Hint::Rest => stamp(&mut d, &[(&KEY_C, false), (&LIE, false)], hx, hy),
+                    Hint::Take => stamp(&mut d, &[(&KEY_E, false), (&UP, false)], hx, hy),
+                    Hint::Put => stamp(&mut d, &[(&KEY_E, false), (&DOWN, false)], hx, hy),
+                    Hint::Jump => stamp(&mut d, &[(&SPACE, false), (&HOP, false)], hx, hy),
+                }
+                if let Some((mx, my)) = cue.mark {
+                    let bob = ((t * 3.0).sin() * 1.5).round();
+                    stamp(&mut d, &[(&MARK, false)], mx, my + bob);
                 }
             }
         }

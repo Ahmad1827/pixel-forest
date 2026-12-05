@@ -7,6 +7,7 @@ pub mod canvas;
 pub mod chapter;
 pub mod demo;
 pub mod fx;
+pub mod hints;
 pub mod lighting;
 pub mod palette;
 pub mod player;

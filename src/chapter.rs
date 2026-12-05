@@ -30,6 +30,7 @@
 //! No text anywhere; everything is told by the world.
 
 use crate::fx::Flecks;
+pub use crate::hints::Cue;
 use crate::palette::{self as P, Rgb};
 use crate::player::{EventKind, Jump, Player, State, AIR_TIME, FOOT_Y, KNEEL_TIME};
 use crate::world::{smoothstep, Shape, Stream, Tree, World};
@@ -259,8 +260,10 @@ pub enum Hint {
     Toward(i32),
     /// the rest key (C): lie down
     Rest,
-    /// the pick up / put down key
-    Act,
+    /// the pick up key (E): take it up
+    Take,
+    /// the put down key (E): set it down, or into the water
+    Put,
     /// the jump key
     Jump,
 }
@@ -904,10 +907,16 @@ impl Chapter {
     }
 
     /// A small wordless hint for what can be done right now, and where to show it.
-    pub fn hint(&self, world: &World, player: &Player) -> Option<(Hint, f64, f64)> {
-        if self.num == 2 {
-            return self.hint_wood(world, player);
+    pub fn hint(&self, world: &World, player: &Player) -> Option<Cue> {
+        if self.act == Act::Present {
+            return self.present_cue(world, player);
         }
+        let (hint, x, y) = self.past_hint(player)?;
+        Some(Cue { hint, x, y, mark: None })
+    }
+
+    /// The hints in the opening, on the hill with the other one.
+    fn past_hint(&self, player: &Player) -> Option<(Hint, f64, f64)> {
         let over = (player.x, player.y - 24.0); // above his head
         let up = matches!(player.state, State::Standing | State::Walking) && player.jump.is_none() && player.kneel == 0.0;
         let c = &self.companion;
@@ -938,63 +947,7 @@ impl Chapter {
                 }
                 None
             }
-            Act::Present => {
-                if !self.moved {
-                    return if self.present_t > 3.0 { Some((Hint::Walk, over.0, over.1)) } else { None };
-                }
-                let x = player.x;
-                let dir = if player.facing_right { 1.0 } else { -1.0 };
-                let (ba, bb) = self.bridge;
-                let at_bridge = (x - ba).abs() < 16.0 || (x - bb).abs() < 16.0;
-                let bridge_up = self.bridge_up();
-                if bridge_up && self.leaving > 0.0 && at_bridge && up {
-                    // up again, and the bridge still there: over it, now
-                    let a = self.anchor.unwrap();
-                    return Some((Hint::Toward(if a.at < a.x { 1 } else { -1 }), over.0, over.1));
-                }
-                if player.carrying && up {
-                    let at_gap = GAPS.iter().any(|&k| {
-                        let s = &self.slots[k];
-                        !s.filled && (s.x - x) * dir > 0.0 && (s.x - x).abs() < 26.0
-                    });
-                    if at_gap && !self.dry(world, x + dir * 6.0) {
-                        return Some((Hint::Act, over.0, over.1));
-                    }
-                    if at_bridge && !bridge_up && player.idle > 0.6 {
-                        return Some((Hint::Rest, over.0, over.1)); // set it down, and rest by it
-                    }
-                    return None;
-                }
-                // a stone that is wanted somewhere
-                let wanted = |s: &Stone| {
-                    if s.at != StoneAt::Ground || (s.x - x).abs() >= 36.0 {
-                        return false;
-                    }
-                    let first = !self.slots[GAPS[0]].filled && s.x < STREAM_X;
-                    let last = !self.slots[GAPS[1]].filled && self.seen_last_brook && s.x > STREAM_X + 60.0;
-                    first || last
-                };
-                if up {
-                    if let Some(s) = self.stones.iter().find(|s| wanted(s)) {
-                        return Some((Hint::Act, s.x, s.y - 9.0)); // over the stone
-                    }
-                }
-                let edge = up && self.dry(world, x) && !self.dry(world, x + 5.0);
-                if edge && self.footing_ahead(world, x, 1.0).is_some() {
-                    return Some((Hint::Jump, over.0, over.1));
-                }
-                if self.kite.state == KiteState::Caught && (x - self.pine_xy.0).abs() < 70.0 && up && player.idle > 0.8 {
-                    return Some((Hint::Rest, over.0, over.1)); // lie down, and keep still
-                }
-                if at_bridge && !bridge_up && up && player.idle > 0.8 && self.returning.is_none() {
-                    return Some((Hint::Rest, over.0, over.1)); // lie down here, and remember
-                }
-                let last = &self.slots[GAPS[1]];
-                if !last.filled && edge && (x - last.x).abs() < 30.0 && player.idle > 1.2 {
-                    return Some((Hint::Toward(-1), over.0, over.1)); // nothing here to fill it with
-                }
-                None
-            }
+            Act::Present => None,
         }
     }
 
