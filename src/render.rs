@@ -563,53 +563,84 @@ impl Game {
         }
     }
 
-    /// The old footbridge over the deep stream: its posts broken off short on both
-    /// banks, and while he remembers it the deck between them, dithered in and out
-    /// with the memory.
-    fn draw_bridge(&self, d: &mut Vec<Draw>, to_screen: &dyn Fn(f64, f64) -> (i32, i32), s: i32) {
-        let ch = &self.chapter;
-        let (a, b) = ch.bridge;
-        let (x0, x1) = (a.floor() as i64 - 3, b.ceil() as i64 + 3);
+    /// The old tree on the bank of the deep stream: a thick, leaning trunk, one long
+    /// branch reaching out over the water, and the rope swing hanging from it.
+    fn draw_swing(&self, d: &mut Vec<Draw>, to_screen: &dyn Fn(f64, f64) -> (i32, i32), s: i32) {
+        let Some(sw) = self.chapter.swing else { return };
         let feet = |x: f64| (self.world.path_y(x) + FOOT_Y).round();
         let dot = |d: &mut Vec<Draw>, x: f64, y: f64, col: Rgb| {
-            let (sx, sy) = to_screen(x, y);
+            let (sx, sy) = to_screen(x.round(), y.round());
             d.push(Draw::Rect { x: sx, y: sy, w: s, h: s, col });
         };
-        let level = if ch.bridge_up() { ch.ghost_level() } else { 0 };
-        if level > 0 {
-            let frac = level as f32 / sprites::GHOST_LEVELS as f32;
-            for xi in x0..=x1 {
-                let x = xi as f64;
-                let y = feet(x);
-                let lit = self.world.sun(x, y) > 0.35;
-                let seam = xi.rem_euclid(4) == 0;
-                for dy in -3..=2i64 {
-                    if bayer(xi, y as i64 + dy) >= frac {
+        let hash = crate::lighting::ihash;
+        // the trunk, standing a little up the bank (behind the path), leaning out
+        let (tx, base) = (sw.tree_x, feet(sw.tree_x) - 3.0);
+        let top = sw.py - 10.0;
+        let rows = (base - top) as i64;
+        for k in 0..=rows {
+            let y = base - k as f64;
+            let lean = (k as f64 * 0.06).round();
+            let wdt = if k < 4 { 7 } else if k < rows - 12 { 5 } else { 4 };
+            for i in 0..wdt {
+                let col = if i == 0 {
+                    P::COAT_R[1] // lit from the upper left
+                } else if i == wdt - 1 {
+                    P::COAT_R[4]
+                } else if hash(i, k / 3, 101) < 0.2 {
+                    P::COAT_R[4] // furrows in the bark
+                } else {
+                    P::COAT_R[3]
+                };
+                dot(d, tx - (wdt / 2) as f64 + i as f64 + lean, y, col);
+            }
+        }
+        // the branch: from high on the trunk out over the water, past where the rope hangs
+        let (bx0, by0) = (tx + 2.0 + (rows as f64 * 0.06).round(), sw.py - 6.0);
+        let (bx1, by1) = (sw.px + 5.0, sw.py - 1.0);
+        let n = (bx1 - bx0).abs().ceil() as i64;
+        for i in 0..=n {
+            let u = i as f64 / n as f64;
+            let (x, y) = (bx0 + (bx1 - bx0) * u, by0 + (by1 - by0) * u - (u * std::f64::consts::PI).sin() * 3.0);
+            let thick = if u < 0.5 { 2 } else { 1 };
+            for j in 0..=thick {
+                dot(d, x, y + j as f64, if j == 0 { P::COAT_R[2] } else { P::COAT_R[4] });
+            }
+        }
+        // leaves: dark clumps round the top of the trunk and along the branch
+        let crown = [
+            (tx - 2.0, top - 9.0, 10.0),
+            (tx + 10.0, top - 5.0, 8.0),
+            (tx - 13.0, top - 1.0, 7.0),
+            (tx + 2.0, top + 4.0, 7.0),
+            ((bx0 + bx1) / 2.0, by0 - 6.0, 6.0),
+            (bx1 - 5.0, by1 - 5.0, 5.0),
+        ];
+        for (cx, cy, r) in crown {
+            let ri = r as i64;
+            for dy in -ri..=ri {
+                for dx in -ri - 2..=ri + 2 {
+                    let q = (dx as f64 / (r + 2.0)).powi(2) + (dy as f64 / r).powi(2);
+                    let (x, y) = (cx + dx as f64, cy + dy as f64);
+                    if q > 1.0 || (hash(x as i64, y as i64, 102) as f64) < 0.25 * q {
                         continue;
                     }
-                    let col = if dy == 2 {
-                        P::COAT_R[4] // the shadowed edge
-                    } else if seam {
-                        P::COAT_R[3]
-                    } else if dy == -3 {
-                        P::COAT_R[if lit { 0 } else { 1 }]
-                    } else {
-                        P::COAT_R[if lit { 1 } else { 2 }]
-                    };
-                    dot(d, x, y + dy as f64, col);
+                    // a broad-leaved tree among the pines: lighter, lit on its upper left
+                    let lit = dx + dy < -ri / 2;
+                    let col = if lit && q < 0.7 { P::M2 } else if lit { P::M1 } else if q > 0.7 { P::D3 } else { P::D4 };
+                    dot(d, x, y, col);
                 }
             }
         }
-        // the posts, one each side of the path at both ends, broken off short
-        for x in [x0, x1] {
-            let y = feet(x as f64);
-            for (side, h) in [(-4.0, 4), (3.0, 3)] {
-                for k in 0..h {
-                    let yy = y + side - k as f64;
-                    dot(d, x as f64, yy, if k == h - 1 { P::COAT_R[2] } else { P::COAT_R[3] });
-                    dot(d, x as f64 + 1.0, yy, P::COAT_R[4]);
-                }
-            }
+        // the rope, from the branch to its knotted end (or his hands)
+        let (ex, ey) = sw.end();
+        let n = (sw.py - ey).abs().max((sw.px - ex).abs()).ceil() as i64;
+        for i in 0..=n {
+            let u = i as f64 / n as f64;
+            dot(d, sw.px + (ex - sw.px) * u, sw.py + (ey - sw.py) * u, P::SHOE_R[1]);
+        }
+        if !sw.held {
+            dot(d, ex, ey + 1.0, P::SHOE_R[2]); // the knot at the end
+            dot(d, ex + 1.0, ey + 1.0, P::SHOE_R[3]);
         }
     }
 
@@ -756,7 +787,7 @@ impl Game {
             }
         }
         if ch.num == 1 {
-            self.draw_bridge(&mut d, &to_screen, s);
+            self.draw_swing(&mut d, &to_screen, s);
         } else {
             self.draw_wood(&mut d, &to_screen, s);
         }
@@ -819,6 +850,20 @@ impl Game {
             let (pose, fi) = if ch.boost { (Pose::Stoop, 0) } else { c.frame() };
             let (ax, ay) = to_screen(c.x - sprites::ADULT_ANCHOR.0, cy - sprites::ADULT_ANCHOR.1);
             d.push(big(self, Sprite::Adult(c.facing_right, self.light_at(c.x, cy), pose, fi), ax, ay));
+            if ch.comforting() && c.kneel > 0.0 {
+                // an arm round him: from their shoulder over to his back
+                let p = &self.player;
+                let dir = if c.facing_right { 1.0 } else { -1.0 };
+                let side = if c.x < p.x { -1.0 } else { 1.0 };
+                let (sx0, sy0) = (c.x + dir * 2.0, cy - 10.0);
+                let (sx1, sy1) = (p.x + side * 2.0, p.y - 5.5);
+                let n = (sx1 - sx0).abs().ceil().max(1.0) as i64;
+                for i in 0..=n {
+                    let u = i as f64 / n as f64;
+                    let (x, y) = (sx0 + (sx1 - sx0) * u, sy0 + (sy1 - sy0) * u - (u * std::f64::consts::PI).sin());
+                    px(if i == n { P::SKIN } else { P::COAT_DARK })(&mut d, to_screen(x.round(), y.round()));
+                }
+            }
         }
         if let Some((g, level)) = ch.ghost(p) {
             // where he remembers them depends on where he lies: the places remember
@@ -889,8 +934,14 @@ impl Game {
             });
         }
 
-        let (pose, fi) = p.frame();
-        let (bx, by) = to_screen(p.x - sprites::ANCHOR.0, p.y - p.z + p.wade - sprites::ANCHOR.1);
+        // the kite torn, sitting in the grass crying: his shoulders heave with each sob,
+        // slower as the other one holds him
+        let crying = ch.crying();
+        let cry_t = ch.cry.unwrap_or(0.0);
+        let sob_rate = if ch.comforting() { 1.6 } else { 2.6 };
+        let sob = if crying && (cry_t * sob_rate).fract() < 0.35 { 1.0 } else { 0.0 };
+        let (pose, fi) = if crying && cry_t > 0.5 { (Pose::Sit, 0) } else { p.frame() };
+        let (bx, by) = to_screen(p.x - sprites::ANCHOR.0, p.y - p.z + p.wade - sprites::ANCHOR.1 + sob);
         let light = self.light_at(p.x, p.y);
         let arriving = k.moving.filter(|m| !m.to_ground);
         let held_kite = k.state == KiteState::Carried && arriving.is_none();
@@ -908,6 +959,16 @@ impl Game {
             pixel_line(&mut d, &pts, P::SHOE_R[2]);
         }
         d.push(big(self, Sprite::Boy(p.facing_right, light, pose, fi), bx, by));
+        if crying && cry_t > 0.8 && cry_t < chapter::CRY - 1.5 {
+            // tears, one after another, running down from his eyes
+            let dir = if p.facing_right { 1.0 } else { -1.0 };
+            let (ex, ey) = (p.x + dir * 1.5, p.y - 6.5 + sob);
+            for k in 0..2 {
+                let u = (cry_t * 0.9 + k as f64 * 0.5).fract();
+                let (tx, ty) = (ex + dir * k as f64, ey + u * 4.0);
+                px([176, 206, 222])(&mut d, to_screen(tx.round(), ty.round()));
+            }
+        }
         if held_kite {
             // its tail hangs down beside his legs, swinging as he walks
             let sway = (t * 2.2).sin() * 0.8 - p.vx * 0.04;

@@ -442,7 +442,8 @@ impl Chapter {
         }
         let strength = match w.release {
             Some(t) => w.company * (0.55 + 0.45 * smoothstep(0.3, 2.5, t)),
-            None => w.company * 0.55,
+            // eased in: faint for a while as they come, then clearer
+            None => w.company.powf(1.6) * 0.55,
         };
         let by_kite = self.kite.state == KiteState::Dropped && self.kite.moving.is_none_or(|m| m.t > m.dur * 0.5);
         // whole and see-through: a dithered figure on the move breaks up into stripes
@@ -537,7 +538,7 @@ impl Chapter {
             None if has_kite || dropped => 1.0,
             None => 0.0,
         };
-        let rate = if target > w.company { 0.35 } else { 0.6 };
+        let rate = if target > w.company { 0.25 } else { 0.6 };
         w.company += (target - w.company).clamp(-rate * dt, rate * dt);
         if w.release.is_none() {
             // a step behind him at his pace, or by the kite he left. They keep their side
@@ -558,11 +559,18 @@ impl Chapter {
             } else {
                 w.comp_turn = 0.0;
             }
+            // up on the trunk he stands where no one can stand beside him: they keep to the
+            // ground, past the end of it, where he will come down
+            let trunk = w.trunk;
+            let on_trunk = player.z > 1.0 && player.x > trunk.x0 - 2.0 && player.x < trunk.x1 + 2.0;
             if w.company <= 0.0 {
-                w.comp_x = player.x + w.comp_side * COMP_GAP;
+                // they come back from a little way off, walking in as they fade in
+                w.comp_x = if on_trunk { trunk.x1 + 50.0 } else { player.x + w.comp_side * COMP_GAP * 3.0 };
             }
             let to = if dropped {
                 kneel_x
+            } else if on_trunk {
+                trunk.x1 + 9.0
             } else {
                 player.x + w.comp_side * COMP_GAP
             };
@@ -574,7 +582,9 @@ impl Chapter {
                 w.comp_walking = false;
             }
             if w.comp_walking {
-                let v = (d.abs() * 3.0).clamp(SPEED * 0.45, SPEED * 1.1);
+                // (coming back, they walk slowly)
+                let top = if w.company < 0.7 { SPEED * 0.45 } else { SPEED * 1.1 };
+                let v = (d.abs() * 3.0).clamp(SPEED * 0.45, top);
                 let step = d.signum() * (v * dt).min(d.abs());
                 w.comp_x += step;
                 w.comp_dist += step.abs();
