@@ -10,14 +10,14 @@ goes, the more he has to let go of.
 
 **Chapter 1, the Meadow (wanting).** It opens in the past, in warm late light, with a taller figure
 who is never explained. They stroll up the meadow together, the other one leading with the kite under
-their arm, and on the hilltop they launch it together: the other one holds it up over their head and
-hands him the string; he walks out downhill until the string is tight and waits there for the wind
-(you see it come in the grass), and when it comes they let go and he runs with it. Pull before the
-wind, or stand still when they let go, and it falls: they walk over, pick it up, carry it back and
-hold it up again. They fly it for a while; then the wind dies and the kite sinks into the grass. The
-other one lies back; lie down beside them, and lying still together the wind comes back and lifts the
-kite over them. The picture goes dark, and he wakes alone on the same hilltop, a broken end of string
-in his hand, the kite far off downhill. Following it:
+their arm; on the hilltop they put it up and hand him the string. They fly it for a while, until a
+gust tears it out of his hand and into the pine at the edge of the hilltop, high up, its string
+hanging down. No jump reaches it. The other one walks over and gets down on their hands and knees
+under it: climb onto their back, and from there a jump catches the string, and he pulls the kite down
+(it tears on the branches). Then the other one lies back in the grass; lie down beside them. The
+picture goes dark, and he wakes alone on the same hilltop, a broken end of string in his hand, the
+kite far off downhill. (In the wood the kite snags just as high, and there is no one to kneel for
+him.) Following it:
 
 - a brook with one stepping stone missing: carry a stone to it and let it go;
 - the lone pine the kite gets caught in: no jump reaches it; only lying still brings the wind that
@@ -75,7 +75,7 @@ There are no words, but in the meadow small pictures over his head show what to 
 to the place for it, the key shows with a picture of what it does: C and a figure lying down, E with
 an arrow up (take it up) or down (set it down, or into the water), the jump key with a hop over. A
 small arrow bobs over the thing it is about: the stone to take, the gap it goes in, the stepping
-stone to lift. At the launch, drifting lines say to wait for the wind. Standing about (or walking into
+stone to lift. Standing about (or walking into
 a bank or a wall) anywhere else for a moment, double arrows point the way to the next thing to do.
 `cargo run --release --example hint_bot -- 1` plays the meadow following nothing but the hints.
 
