@@ -14,25 +14,24 @@ their arm; on the hilltop they put it up and hand him the string. They fly it fo
 gust tears it out of his hand and into the pine at the edge of the hilltop, high up, its string
 hanging down. No jump reaches it. The other one walks over and gets down on their hands and knees
 under it: climb onto their back, and from there a jump catches the string, and he pulls the kite down
-(it tears on the branches). Then the other one lies back in the grass; lie down beside them. The
-picture goes dark, and he wakes alone on the same hilltop, a broken end of string in his hand, the
+(it tears on the branches). He sits down in the grass with it and cries; the other one comes over,
+kneels beside him and puts an arm round him, and after a while he gets up. The other one lies back in
+the grass; lie down beside them. Everything in the past goes slowly, at a stroll. The picture goes dark, and he wakes alone on the same hilltop, a broken end of string in his hand, the
 kite far off downhill. (In the wood the kite snags just as high, and there is no one to kneel for
 him.) Following it:
 
 - a brook with one stepping stone missing: carry a stone to it and let it go;
 - the lone pine the kite gets caught in: no jump reaches it; only lying still brings the wind that
   frees it, and the wind takes it on downhill;
-- a deep stream where a footbridge used to be. Only the posts are left, and it is too wide to jump.
-  Lie down by it and he remembers the bridge whole, with the other one standing on it. When he gets
-  up they stay and watch him, and the bridge lasts as long as they do: cross before it fades, or it
-  goes from under him;
-- a last brook with a stepping stone missing and no stone on that side. The only one lies back by
-  the bridge posts. He can't lie down with it in his arms, so he sets it down, remembers the bridge,
-  gets up, takes the stone up again and carries it over, slowly, while the bridge lasts.
+- a deep stream, too wide to jump, and an old rope swing hanging from a tree on the bank out over
+  the water. Someone used to push him on swings; this one he has to work himself: jump for the
+  rope, lean the way it swings (left and right in time) to go higher, and let go (the jump key) when
+  it would carry him over. Let go too soon, or on the way back, and he drops into the water and
+  wades back out to try again (`src/swing.rs`).
 
 Lying still anywhere, he remembers: the light warms and the other one is there again, wherever that
 place keeps them: beside him in the grass, standing in a brook where a stone is missing, under the
-pine looking up, on the bridge. The further downhill, the fainter it gets. When he gets up, they
+pine looking up. They fade in and out smoothly. The further downhill, the fainter it gets. When he gets up, they
 don't go at once: they turn and watch him walk away, and only then fade. Then he walks on for a while
 as the meadow closes into the forest around him, and it becomes the wood without a break.
 
