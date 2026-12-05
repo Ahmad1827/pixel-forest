@@ -1,8 +1,13 @@
 //! Chapter 1, the Meadow: what is behind him.
 //!
-//! It opens in the past, late and golden: on the hilltop he flies the red kite, and
-//! someone taller stays near him. Who they are is never said. When they lie back in
-//! the grass, he lies down beside them. The picture goes dark.
+//! It opens in the past, late and golden, with someone taller beside him. Who they are
+//! is never said. They walk up the hill together and launch the red kite together: they
+//! hold it up over their head while he walks out with the string until it is tight and
+//! waits for the wind; when it comes they let go, and he runs. Pulled before the wind,
+//! or not run with, it falls, and they fetch it and hold it up again. They fly it a
+//! while; then the wind dies and it comes down in the grass. They lie back, he lies down
+//! beside them, and lying still together the wind comes back and lifts it over them.
+//! The picture goes dark.
 //!
 //! It comes back cooler. He lies on the same hilltop alone, holding a short end of
 //! broken string; the kite, faded and torn, is far off downhill on the wind.
@@ -88,7 +93,20 @@ const STROLL: f64 = 0.8;
 /// string, and when the wind comes lets it go (seconds into that).
 const RAISE: f64 = 1.0;
 pub const HANDED: f64 = 1.5;
-const RELEASE: f64 = 2.6;
+/// Launching it together: he walks out downhill with the string until it is this long
+/// and tight, and waits there for the wind; when it comes they let go, and he runs.
+pub const TAUT: f64 = 34.0;
+/// The wind comes this long after the string goes tight (and again after this, if not
+/// taken), and they let go once it blows this hard.
+const WIND_AFTER: f64 = 2.2;
+const WIND_AGAIN: f64 = 5.0;
+pub const LET_GO_AT: f64 = 0.45;
+/// Pulling on the tight string this long with no wind, he tugs it out of their hands.
+const YANK: f64 = 0.8;
+/// Let go into the wind, it climbs while he runs and sinks while he does not: up at this
+/// height it has caught the wind for good; down at this one it falls.
+const AIR_UP: f64 = 44.0;
+const AIR_DOWN: f64 = 12.0;
 /// The past begins lower down the meadow: they walk up to the hilltop together, the
 /// other one leading and carrying the kite.
 pub const PAST_START: f64 = 120.0;
@@ -98,14 +116,20 @@ const HILLTOP: f64 = 10.0;
 const LEAD: f64 = 42.0;
 /// After this much walking about with the kite (or this long after it went up), the
 /// other one stops, sits down in the grass and lies back, and waits for him.
-const PLAYED: f64 = 4.0;
-const REST_BY: f64 = 9.0;
+const PLAYED: f64 = 7.0;
+const REST_BY: f64 = 14.0;
+/// Then the wind dies, and the kite comes down into the grass (0 blowing .. 1 still).
+const LULL_RATE: f64 = 0.25;
+/// Walking into the edge of the hilltop with the kite up, the wind dies after this long.
+const EDGE_PLAYED: f64 = 6.0;
+/// Lying still together this long, the wind comes back for them, and lifts the kite.
+const CALL_BACK: f64 = 1.2;
 /// How close he has to lie to them.
 const NEAR: f64 = 26.0;
 /// Seconds lying there together before the picture goes dark.
-const TOGETHER: f64 = 2.4;
+const TOGETHER: f64 = 7.5;
 /// If he never rests, the past ends anyway.
-const PAST_MAX: f64 = 45.0; // seconds after the kite went up
+const PAST_MAX: f64 = 90.0; // seconds after the kite went up
 const CUT_DARK: f64 = 2.0; // fading out of the past
 const CUT_HOLD: f64 = 1.0; // black
 /// How far behind him (up the slope, into the picture) the other one walks and lies.
@@ -210,6 +234,34 @@ pub struct Kite {
     pub state: KiteState,
     pub(crate) leg: usize, // 0: to the grass past the brook, 1: into the pine, 2: away (3: the wood)
     pub flutter: f64,
+    /// on its way into his arms or down onto the ground (only how it looks: where it is
+    /// for the game has already changed)
+    pub moving: Option<KiteMove>,
+}
+
+/// The kite drawn on its way from where it was (a point on the screen-facing plane,
+/// height already taken off) to his arms or the ground, over `dur` seconds.
+#[derive(Clone, Copy, Debug)]
+pub struct KiteMove {
+    pub t: f64,
+    pub dur: f64,
+    pub from: (f64, f64),
+    /// it starts up in the air, flying (drawn as a kite on the wind at first)
+    pub sky: bool,
+    /// down onto the ground, rather than into his arms
+    pub to_ground: bool,
+}
+
+/// 0..1 eased in and out.
+pub fn smooth01(u: f64) -> f64 {
+    smoothstep(0.0, 1.0, u.clamp(0.0, 1.0))
+}
+
+impl KiteMove {
+    /// How far along, eased in and out (0..1).
+    pub fn u(&self) -> f64 {
+        smoothstep(0.0, 1.0, (self.t / self.dur).min(1.0))
+    }
 }
 
 /// Where the other one is when he remembers them.
@@ -266,6 +318,21 @@ pub enum Hint {
     Put,
     /// the jump key
     Jump,
+    /// the wind: wait for it
+    Wind,
+}
+
+/// The kite fallen in the launch, and the other one fetching it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Fetch {
+    /// coming down (seconds since)
+    Falling(f64),
+    /// they walk over to it
+    Going,
+    /// and kneel to pick it up
+    Picking,
+    /// and carry it back up to the top, to hold it up again
+    Back,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -332,6 +399,17 @@ pub struct Chapter {
     up_t: f64,
     /// on the way up, the other one has stopped to wait for him
     pub waiting: bool,
+    /// the launch: they have let go into the wind (seconds since), and he has to run
+    pub air: Option<f64>,
+    /// the launch failed: the kite came down in the grass, and they fetch it
+    pub fetch: Option<Fetch>,
+    pub(crate) yank: f64,
+    pub(crate) wind_wait: f64,
+    /// he has had the string handed to him once (after that he is never held still)
+    pub(crate) handed: bool,
+    /// the wind dying at the end of the opening (0 blowing .. 1 still)
+    pub lull: f64,
+    pub(crate) lull_on: bool,
     /// seconds into the present, and whether he has moved yet
     pub(crate) present_t: f64,
     pub(crate) moved: bool,
@@ -431,6 +509,13 @@ impl Chapter {
             launch: None,
             up_t: 0.0,
             waiting: false,
+            air: None,
+            fetch: None,
+            yank: 0.0,
+            wind_wait: 0.0,
+            handed: false,
+            lull: 0.0,
+            lull_on: false,
             present_t: 0.0,
             moved: false,
             memory: 0.0,
@@ -445,6 +530,7 @@ impl Chapter {
                 state: KiteState::Held,
                 leg: 0,
                 flutter: 0.0,
+                moving: None,
             },
             stones: Vec::new(),
             slots: Vec::new(),
@@ -561,7 +647,7 @@ impl Chapter {
         if self.ended || self.veil > 0.0 && player.x > self.end_x {
             return (1, false, false); // walking on into the dark
         }
-        let launching = self.launch.is_some() && !self.kite_up;
+        let launching = self.launch.is_some_and(|lt| lt < HANDED) && !self.kite_up && !self.handed;
         let opening = self.act == Act::Past && (self.t < INTRO || launching);
         if self.act == Act::Cut || opening || self.watching_kite_go() {
             return (0, false, false);
@@ -687,7 +773,7 @@ impl Chapter {
         if self.gust_hold <= 0.0 {
             self.gust_peak = 0.0;
         }
-        let breeze = 0.1 + 0.06 * (t * 0.21).sin();
+        let breeze = (0.1 + 0.06 * (t * 0.21).sin()) * (1.0 - 0.9 * self.lull);
         let calm_wind = smoothstep(STILL_WIND, STILL_FREE - 0.6, self.still);
         let target = breeze.max(self.gust_peak).max(calm_wind);
         let rate = if target > self.gust { 0.9 } else { 0.3 };
@@ -716,7 +802,7 @@ impl Chapter {
 
     /// The past: the other one stays near him, and lies down when he does.
     fn update_past(&mut self, dt: f64, player: &mut Player, world: &World, flecks: &mut Flecks) {
-        if self.t < INTRO || self.launch.is_some() && !self.kite_up {
+        if self.t < INTRO || self.launch.is_some_and(|lt| lt < HANDED) && !self.kite_up && !self.handed {
             player.idle = 0.0; // watching
         }
         if player.state == State::Walking {
@@ -725,23 +811,45 @@ impl Chapter {
         if self.kite_up {
             self.up_t += dt;
         }
-        // walking into the edge of the hilltop, he has played enough: they sit down
-        let at_edge = self.stalled > 0.4 && (player.x <= PAST_LEFT + 1.0 || player.x >= PAST_RIGHT - 1.0);
+        // after flying it a while (sooner if he keeps walking into the edge of the hilltop),
+        // the wind dies
+        let at_edge = self.stalled > 0.4 && self.at_hill_edge(player);
         let played = (self.walked > PLAYED || self.up_t > REST_BY) && player.state != State::Walking;
-        if self.kite_up && !self.resting && (played || at_edge) {
-            self.resting = true; // the other one sits down in the grass
+        if self.kite_up && !self.lull_on && (played || at_edge && self.up_t > EDGE_PLAYED) {
+            self.lull_on = true;
+        }
+        // lying still together, it comes back for them
+        if self.together > CALL_BACK {
+            self.lull = (self.lull - 0.35 * dt).max(0.0);
+            self.gust(0.6, 0.6);
+        } else if self.lull_on {
+            self.lull = (self.lull + LULL_RATE * dt).min(1.0);
+        }
+        if self.lull > 0.5 && !self.resting {
+            self.resting = true; // the other one sits down in the grass, and lies back
         }
         player.pace = if self.kite_up { 1.0 } else { STROLL };
+        let fetch = self.fetch;
+        let kite_x = self.kite.x;
         let c = &mut self.companion;
         c.pace = if self.kite_up { 1.0 } else { STROLL * 0.9 };
         let walking = c.state == State::Walking;
+        let toward = |to: f64, from: f64| if (to - from).abs() < 1.0 { 0 } else if to > from { 1 } else { -1 };
         let dx = if !self.kite_up {
-            // leading the way up the hill, waiting whenever he falls behind
-            self.waiting = player.x - c.x > if self.waiting { LEAD - 14.0 } else { LEAD };
-            if self.waiting || c.x <= HILLTOP || self.t < SET_OFF {
-                0
-            } else {
-                -1
+            match fetch {
+                // after the fallen kite, and back up to the top with it
+                Some(Fetch::Going) => toward(kite_x - 4.0, c.x),
+                Some(Fetch::Back) => toward(HILLTOP, c.x),
+                Some(_) => 0,
+                None => {
+                    // leading the way up the hill, waiting whenever he falls behind
+                    self.waiting = self.launch.is_none() && player.x - c.x > if self.waiting { LEAD - 14.0 } else { LEAD };
+                    if self.waiting || c.x <= HILLTOP || self.t < SET_OFF {
+                        0
+                    } else {
+                        -1
+                    }
+                }
             }
         } else if self.resting {
             0
@@ -763,37 +871,14 @@ impl Chapter {
             // waiting or resting, they look at him; otherwise the way he looks
             let at_top = !self.kite_up && c.x <= HILLTOP + 1.0;
             c.facing_right = if self.resting || self.waiting || at_top { player.x >= c.x } else { player.facing_right };
-        }
-        let (cx, cy) = (c.x, c.y);
-        if !self.kite_up {
-            let k = &mut self.kite;
-            match self.launch {
-                None => {
-                    // the kite under their arm until the top of the hill, at their side
-                    let side = if c.facing_right { -5.0 } else { 5.0 };
-                    (k.x, k.y, k.z) = (cx + side, cy - BESIDE + 0.5, 8.0);
-                    // on top, once he has come up beside them
-                    if cx <= HILLTOP + 1.0 && c.state != State::Walking && (player.x - cx).abs() < 22.0 {
-                        self.launch = Some(0.0);
-                    }
-                }
-                Some(lt) => {
-                    let lt = lt + dt;
-                    self.launch = Some(lt);
-                    // lifted over their head, held there into the wind
-                    let u = smoothstep(0.0, RAISE, lt);
-                    let side = if c.facing_right { -5.0 } else { 5.0 };
-                    (k.x, k.y, k.z) = (cx + side * (1.0 - u), cy - BESIDE + 0.5, 8.0 + 20.0 * u + (lt * 3.0).sin() * u);
-                    if lt > HANDED && self.gust_peak < 0.5 {
-                        (self.gust_peak, self.gust_hold) = (0.55, 3.0); // the wind comes
-                    }
-                    if lt > RELEASE {
-                        self.kite_up = true; // and they let it go
-                        self.walked = 0.0;
-                    }
-                }
+            if fetch == Some(Fetch::Going) {
+                c.facing_right = kite_x >= c.x; // to the kite
             }
         }
+        if !self.kite_up {
+            self.update_launch(dt, player);
+        }
+        let c = &self.companion;
         for &(x, y, d) in &c.steps {
             flecks.kick(x, y - BESIDE, d, world.sun(x, y) > 0.35);
         }
@@ -802,6 +887,131 @@ impl Chapter {
         if self.together > TOGETHER || self.up_t > PAST_MAX {
             self.act = Act::Cut;
             self.cut_t = 0.0;
+        }
+    }
+
+    /// Up against the edge of the hilltop, in the opening.
+    fn at_hill_edge(&self, player: &Player) -> bool {
+        self.kite_up && (player.x <= PAST_LEFT + 1.0 || player.x >= PAST_RIGHT - 1.0)
+    }
+
+    /// At the launch, the string pulled tight between him and the kite in their hands.
+    pub fn string_taut(&self, player: &Player) -> bool {
+        self.act == Act::Past
+            && self.handed
+            && !self.kite_up
+            && self.air.is_none()
+            && self.fetch.is_none()
+            && player.x >= self.kite.x + TAUT - 2.0
+    }
+
+    /// Up the hill and the launch: the kite under their arm, then held up over their head
+    /// while he walks out with the string, let go into the wind, and fetched if it falls.
+    fn update_launch(&mut self, dt: f64, player: &mut Player) {
+        let c = &mut self.companion;
+        let (cx, cy) = (c.x, c.y);
+        let side = if c.facing_right { -5.0 } else { 5.0 };
+        let gust = self.gust;
+        let k = &mut self.kite;
+        // fetching it after a fall
+        match self.fetch {
+            Some(Fetch::Falling(ft)) => {
+                let ft = ft + dt;
+                k.z = (k.z - (10.0 + 40.0 * ft) * dt).max(0.0);
+                k.x += 6.0 * dt; // drifting a little downwind as it comes down
+                self.fetch = Some(if k.z <= 0.0 && ft > 0.6 { Fetch::Going } else { Fetch::Falling(ft) });
+                return;
+            }
+            Some(Fetch::Going) => {
+                if (cx - (k.x - 4.0)).abs() < 1.5 && c.state != State::Walking {
+                    c.kneel = KNEEL_TIME * 2.0; // down to pick it up
+                    self.fetch = Some(Fetch::Picking);
+                }
+                return;
+            }
+            Some(Fetch::Picking) => {
+                if c.kneel < KNEEL_TIME {
+                    (k.x, k.y, k.z) = (cx + side, cy - BESIDE + 0.5, 8.0); // in their hands
+                }
+                if c.kneel == 0.0 {
+                    self.fetch = Some(Fetch::Back);
+                }
+                return;
+            }
+            Some(Fetch::Back) => {
+                (k.x, k.y, k.z) = (cx + side, cy - BESIDE + 0.5, 8.0); // under their arm again
+                if cx <= HILLTOP + 1.0 && c.state != State::Walking {
+                    self.fetch = None;
+                    self.launch = Some(0.0); // and up over their head again
+                    self.wind_wait = 0.0;
+                }
+                return;
+            }
+            None => {}
+        }
+        let Some(lt) = self.launch else {
+            // the kite under their arm until the top of the hill, at their side
+            (k.x, k.y, k.z) = (cx + side, cy - BESIDE + 0.5, 8.0);
+            // on top, once he has come up beside them
+            if cx <= HILLTOP + 1.0 && c.state != State::Walking && (player.x - cx).abs() < 22.0 {
+                self.launch = Some(0.0);
+            }
+            return;
+        };
+        let lt = lt + dt;
+        self.launch = Some(lt);
+        if lt > HANDED {
+            self.handed = true;
+        }
+        if let Some(at) = self.air {
+            // let go into the wind: it climbs while he runs with it, and sinks if he does not
+            let at = at + dt;
+            self.air = Some(at);
+            let running = player.vx > 8.0;
+            k.z += if running { 18.0 } else { -9.0 } * dt;
+            let tx = (cx + player.x) / 2.0 + 10.0;
+            k.x += (tx - k.x) * (1.0 - (-1.2 * dt).exp());
+            if k.z >= AIR_UP {
+                self.air = None;
+                self.kite_up = true; // up on the wind, his
+                self.walked = 0.0;
+                k.state = KiteState::Held;
+            } else if k.z <= AIR_DOWN || at > 5.0 {
+                self.air = None;
+                self.fetch = Some(Fetch::Falling(0.0));
+            }
+            return;
+        }
+        // lifted over their head, and held there
+        let u = smoothstep(0.0, RAISE, lt);
+        (k.x, k.y, k.z) = (cx + side * (1.0 - u), cy - BESIDE + 0.5, 8.0 + 20.0 * u + (lt * 3.0).sin() * u);
+        if !self.handed {
+            return;
+        }
+        // the string, as long as it is, holds him
+        let reach = k.x + TAUT + 1.0;
+        if player.x > reach {
+            player.x = reach;
+            player.vx = player.vx.min(0.0);
+        }
+        let taut = player.x >= reach - 3.0;
+        // the string tight, the wind comes in a while
+        if taut {
+            self.wind_wait += dt;
+            if self.wind_wait > WIND_AFTER {
+                self.gust_peak = self.gust_peak.max(0.7);
+                self.gust_hold = self.gust_hold.max(2.4);
+                self.wind_wait = WIND_AFTER - WIND_AGAIN;
+            }
+        }
+        // pulling on it with no wind tugs it out of their hands; with the wind, they let go
+        let pulling = taut && player.want_dir() > 0;
+        self.yank = if pulling && gust < LET_GO_AT { self.yank + dt } else { (self.yank - dt).max(0.0) };
+        if self.yank > YANK {
+            self.yank = 0.0;
+            self.fetch = Some(Fetch::Falling(0.0));
+        } else if taut && gust >= LET_GO_AT {
+            self.air = Some(0.0);
         }
     }
 
@@ -911,8 +1121,14 @@ impl Chapter {
     /// The other one as drawn this frame, and how much of them shows: a memory where he
     /// lay, or (in the wood) beside him while he holds the kite.
     pub fn ghost(&self, player: &Player) -> Option<(GhostView, u8)> {
-        if let Some(g) = self.ghost_view(player) {
-            return Some((g, self.ghost_level()));
+        // in the wood, while they are with him (with the kite), they are the one beside him:
+        // remembering does not put a second of them there
+        let with_him = self.num == 2 && self.wood.as_ref().is_some_and(|w| w.company > 0.02);
+        let beside = self.anchor.is_some_and(|a| a.echo == Echo::Beside);
+        if !(with_him && beside) {
+            if let Some(g) = self.ghost_view(player) {
+                return Some((g, self.ghost_level()));
+            }
         }
         if self.num == 2 {
             return self.company_view(player);
@@ -937,6 +1153,20 @@ impl Chapter {
         match self.act {
             Act::Cut => None,
             Act::Past => {
+                if !self.kite_up && self.handed {
+                    // the launch: out with the string until it is tight, wait for the wind,
+                    // and when they let go, run
+                    if self.fetch.is_some() {
+                        return None;
+                    }
+                    if self.air.is_some() {
+                        return Some((Hint::Toward(1), over.0, over.1 - 8.0));
+                    }
+                    if !self.string_taut(player) {
+                        return Some((Hint::Toward(1), over.0, over.1 - 8.0));
+                    }
+                    return Some((Hint::Wind, over.0, over.1 - 8.0));
+                }
                 if !self.kite_up {
                     if self.walked < 0.6 && self.t > INTRO {
                         return Some((Hint::Walk, over.0, over.1 - 8.0));
@@ -949,6 +1179,10 @@ impl Chapter {
                 }
                 if self.walked < 0.6 && self.up_t > 2.0 && !self.resting {
                     return Some((Hint::Walk, over.0, over.1 - 8.0));
+                }
+                if !self.lull_on && self.stalled > 0.8 && self.at_hill_edge(player) {
+                    // no further this way: back across the hilltop with it
+                    return Some((Hint::Toward(if player.x > 0.0 { -1 } else { 1 }), over.0, over.1 - 8.0));
                 }
                 // as soon as they sit down: over to them, and lie down beside them
                 if self.resting {
@@ -1114,10 +1348,13 @@ impl Chapter {
         let k = &mut self.kite;
         k.flutter = (t * (3.0 + 5.0 * self.gust)).sin() * (0.4 + self.gust);
         match k.state {
+            KiteState::Held if self.act == Act::Past && !self.kite_up => {} // in their hands, or fallen
             KiteState::Held => {
                 // flying on its string, a little ahead and above
-                let (tx, ty) = (player.x + 30.0 + (t * 0.7).sin() * 4.0, player.y - 22.0);
-                let tz = 52.0 + (t * 1.3).sin() * 3.0;
+                // as the wind dies at the end of the opening, it comes down in the grass
+                let low = self.lull;
+                let (tx, ty) = (player.x + 30.0 - 10.0 * low + (t * 0.7).sin() * 4.0 * (1.0 - low), player.y - 22.0 * (1.0 - low));
+                let tz = (52.0 + (t * 1.3).sin() * 3.0) * (1.0 - low);
                 // just let go, it climbs slowly
                 let rate = if self.act == Act::Past { 0.35 + 1.65 * smoothstep(0.0, 6.0, self.up_t) } else { 2.0 };
                 let e = 1.0 - (-rate * dt).exp();

@@ -3,7 +3,7 @@
 //! the past, jumping the brook without the stone, standing under the pine, and so
 //! on. It names the moments worth a screenshot in `shot`.
 
-use crate::chapter::{Act, KiteState, StoneAt, BRIDGE_STONE, GAPS, PINE_X, START_STONE};
+use crate::chapter::{self, Act, KiteState, StoneAt, BRIDGE_STONE, GAPS, PINE_X, START_STONE};
 use crate::player::{Jump, State};
 use crate::render::Game;
 
@@ -68,6 +68,8 @@ enum Wood {
 pub struct Autopilot {
     step: Step,
     wood: Wood,
+    /// the launch has been tried once (pulled too soon)
+    tried: bool,
     since: f64,
     last_t: f64,
     seen: Vec<&'static str>,
@@ -83,7 +85,7 @@ impl Default for Autopilot {
 
 impl Autopilot {
     pub fn new() -> Self {
-        Autopilot { step: Step::Past, wood: Wood::Arrive, since: 0.0, last_t: 0.0, seen: Vec::new(), shot: None, log: Vec::new() }
+        Autopilot { step: Step::Past, wood: Wood::Arrive, tried: false, since: 0.0, last_t: 0.0, seen: Vec::new(), shot: None, log: Vec::new() }
     }
 
     fn to(&mut self, s: Wood, t: f64) {
@@ -431,6 +433,27 @@ impl Autopilot {
                     self.snap("01_the_kite_goes_up");
                     self.go(Step::RestTogether, t);
                 }
+                if ch.handed && !ch.kite_up {
+                    // the launch: out with the string, and the first time pull before the
+                    // wind (it falls, and they fetch it); then wait for the wind, and run
+                    if let Some(f) = ch.fetch {
+                        self.tried = true;
+                        self.snap("00e_pulled_too_soon");
+                        if f == chapter::Fetch::Picking {
+                            self.snap("00f_they_fetch_it");
+                        }
+                        return (0, false, false);
+                    }
+                    if ch.air.is_some() {
+                        self.snap("00h_run_with_it");
+                        return (1, false, false);
+                    }
+                    let taut = ch.string_taut(p);
+                    if taut {
+                        self.snap("00g_waiting_for_the_wind");
+                    }
+                    return (if taut && self.tried { 0 } else { 1 }, false, false);
+                }
                 // dawdle a moment halfway, so they wait
                 let dawdle = p.x < 90.0 && p.x > 70.0 && self.since < 8.0;
                 (if dawdle { 0 } else { -1 }, false, false)
@@ -445,7 +468,8 @@ impl Autopilot {
                 // play about with the kite until the other one sits down, then go and lie by them
                 if ch.resting && ch.companion.state != State::Walking {
                     self.snap("01b_they_sit_down");
-                    let dx = toward(ch.companion.x + 6.0);
+                    let cx = ch.companion.x;
+                    let dx = toward(if cx + 6.0 < chapter::PAST_RIGHT - 1.0 { cx + 6.0 } else { cx - 6.0 });
                     return (if self.since > 1.0 { dx } else { 0 }, false, false);
                 }
                 self.since = 0.0;
