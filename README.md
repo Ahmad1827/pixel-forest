@@ -8,11 +8,16 @@ pines, sunlight pours in from the top-left, and near-black foreground pines fram
 only walks left/right (right is downhill, left uphill). The game is a descent: the further down he
 goes, the more he has to let go of.
 
-**Chapter 1, the Meadow (wanting).** It opens in the past, in warm late light: he flies a red kite
-with a taller figure who is never explained. They stroll up the meadow together, the other one leading
-with the kite under their arm; on the hilltop they hand him the string and let the kite go. After a
-while the other one lies back in the grass; lie down beside them. The picture goes dark, and he wakes
-alone on the same hilltop, a broken end of string in his hand, the kite far off downhill. Following it:
+**Chapter 1, the Meadow (wanting).** It opens in the past, in warm late light, with a taller figure
+who is never explained. They stroll up the meadow together, the other one leading with the kite under
+their arm; on the hilltop they put it up and hand him the string. They fly it for a while, until a
+gust tears it out of his hand and into the pine at the edge of the hilltop, high up, its string
+hanging down. No jump reaches it. The other one walks over and gets down on their hands and knees
+under it: climb onto their back, and from there a jump catches the string, and he pulls the kite down
+(it tears on the branches). Then the other one lies back in the grass; lie down beside them. The
+picture goes dark, and he wakes alone on the same hilltop, a broken end of string in his hand, the
+kite far off downhill. (In the wood the kite snags just as high, and there is no one to kneel for
+him.) Following it:
 
 - a brook with one stepping stone missing: carry a stone to it and let it go;
 - the lone pine the kite gets caught in: no jump reaches it; only lying still brings the wind that
@@ -57,16 +62,22 @@ tightly: the puzzles are in what to do, and in what order.
   into his arms again;
 - a narrow ravine on the far side: an easy jump, but not with his arms full. He can set the kite
   down at the edge (the other one kneels beside it, and stays with it) and pick it up again as
-  often as he likes. Only when he jumps across without it is it gone: he turns back, and the other
-  one stands up with the kite in their arms and looks at him, the music rises, and they go
-  together. He walks on alone.
+  often as he likes (wherever he sets it down, they kneel by it). Only when he jumps across without
+  it is it gone: he turns back, and the other one takes it up into their arms and looks at him, the
+  music rises, and they walk slowly to the edge and down into the ravine, fading as they go. He
+  walks on alone.
 
 The meadow and the wood are one world: he walks out of the one and into the other. After the wood fades out, any key starts
 again from the meadow. `--chapter 2` (or `PF_CHAPTER=2`) starts in the wood.
 
-There are no words, but small pictures over his head show what can be done when it's new: arrows to
-walk (or which way), the C key to lie down, the E key by a stone or at the water, the
-jump key at the stepping stones.
+There are no words, but in the meadow small pictures over his head show what to do next
+(`src/hints.rs`; the wood is left to the player, with none). Close
+to the place for it, the key shows with a picture of what it does: C and a figure lying down, E with
+an arrow up (take it up) or down (set it down, or into the water), the jump key with a hop over. A
+small arrow bobs over the thing it is about: the stone to take, the gap it goes in, the stepping
+stone to lift. Standing about (or walking into
+a bank or a wall) anywhere else for a moment, double arrows point the way to the next thing to do.
+`cargo run --release --example hint_bot -- 1` plays the meadow following nothing but the hints.
 
 Everything you hear is made in code at start-up (`src/sound.rs`): wind in the grass and pines that
 rises with the gusts, the brook as you come near it, birds in the open meadow, footsteps, splashes and

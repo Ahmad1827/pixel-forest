@@ -3,7 +3,7 @@
 //! the past, jumping the brook without the stone, standing under the pine, and so
 //! on. It names the moments worth a screenshot in `shot`.
 
-use crate::chapter::{Act, KiteState, StoneAt, BRIDGE_STONE, GAPS, PINE_X, START_STONE};
+use crate::chapter::{self, Act, KiteState, StoneAt, BRIDGE_STONE, GAPS, PINE_X, START_STONE};
 use crate::player::{Jump, State};
 use crate::render::Game;
 
@@ -68,6 +68,8 @@ enum Wood {
 pub struct Autopilot {
     step: Step,
     wood: Wood,
+    /// under the kite in the pine, he has tried a jump from the ground
+    tried: bool,
     since: f64,
     last_t: f64,
     seen: Vec<&'static str>,
@@ -83,7 +85,7 @@ impl Default for Autopilot {
 
 impl Autopilot {
     pub fn new() -> Self {
-        Autopilot { step: Step::Past, wood: Wood::Arrive, since: 0.0, last_t: 0.0, seen: Vec::new(), shot: None, log: Vec::new() }
+        Autopilot { step: Step::Past, wood: Wood::Arrive, tried: false, since: 0.0, last_t: 0.0, seen: Vec::new(), shot: None, log: Vec::new() }
     }
 
     fn to(&mut self, s: Wood, t: f64) {
@@ -442,10 +444,44 @@ impl Autopilot {
                 if ch.act == Act::Present {
                     self.go(Step::Wake, t);
                 }
+                // the kite in the pine: once they are down on their hands and knees under it,
+                // a jump from the ground first (too high), then up onto their back, and up
+                let snagged = k.state == KiteState::Snagged || k.state == KiteState::Flying && k.leg == 4;
+                if snagged {
+                    self.snap("01a_caught_in_the_pine");
+                    if !ch.boost {
+                        // under it first, and a jump from the ground: too high
+                        if !self.tried && k.state == KiteState::Snagged {
+                            let dx = toward(chapter::HILL_KITE_X);
+                            if dx == 0 && grounded {
+                                self.tried = true;
+                                return (0, true, false);
+                            }
+                            return (dx, false, false);
+                        }
+                        return (if p.jump.is_some() { 0 } else { toward(chapter::BOOST_X - 14.0) }, false, false);
+                    }
+                    self.snap("01c_they_give_him_a_boost");
+                    let c = ch.companion.x;
+                    if p.z > 5.0 {
+                        self.snap("01d_on_their_back");
+                        return (0, grounded && p.clamber == 0.0, false);
+                    }
+                    // beside them (either side), a jump up onto their back
+                    if (p.x - c).abs() < 12.0 {
+                        let dx = if c > p.x { 1 } else { -1 };
+                        return (dx, grounded, false);
+                    }
+                    return (toward(c - 9.0), false, false);
+                }
+                if k.state == KiteState::Carried {
+                    self.snap("01e_got_it_down");
+                }
                 // play about with the kite until the other one sits down, then go and lie by them
                 if ch.resting && ch.companion.state != State::Walking {
                     self.snap("01b_they_sit_down");
-                    let dx = toward(ch.companion.x + 6.0);
+                    let cx = ch.companion.x;
+                    let dx = toward(if cx + 6.0 < chapter::PAST_RIGHT - 1.0 { cx + 6.0 } else { cx - 6.0 });
                     return (if self.since > 1.0 { dx } else { 0 }, false, false);
                 }
                 self.since = 0.0;

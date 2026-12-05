@@ -435,13 +435,15 @@ impl Game {
             let broken = xi > x1 - 3;
             // the snapped end is ragged and lower
             let ragged = if broken { 2.0 + (hash(xi, 0, 94) as f64 * 5.0).round() } else { 0.0 };
-            let top = base - l.h + ragged;
+            // its back is where his feet are when he stands on it
+            let top = feet(x) + 1.0 - l.h + ragged;
+            let tall = base - (feet(x) + 1.0 - l.h);
             let n = (base - top) as i64;
             let sun = lit(x, top);
             let moss = hash(xi.div_euclid(5), 0, 95) < 0.55 || hash(xi.div_euclid(3), 1, 95) < 0.25;
             for r in 0..=n {
                 let y = top + r as f64;
-                let v = (r as f64 + ragged) / l.h; // 0 on top .. 1 underneath, as if whole
+                let v = (r as f64 + ragged) / tall; // 0 on top .. 1 underneath, as if whole
                 // the grain: long dark lines along the trunk, broken here and there
                 let grain = r % 3 == 1 && hash(xi.div_euclid(7) + r * 13, r, 91) < 0.55;
                 let col = if broken && r < 2 {
@@ -467,14 +469,14 @@ impl Game {
         // knots, and two branches snapped off short, standing up from its back
         for &(at, row) in &[(17i64, 0.5), (38, 0.35)] {
             let x = (x0 + at) as f64;
-            let y = feet(x) + 3.0 - l.h + (row * l.h).round();
+            let y = feet(x) + 1.0 - l.h + (row * l.h).round();
             for (dx, dy, col) in [(0.0, 0.0, P::BG0), (1.0, 0.0, P::COAT_R[4]), (0.0, -1.0, P::COAT_R[4]), (-1.0, 0.0, P::COAT_R[2])] {
                 dot(d, x + dx, y + dy, col);
             }
         }
         for &(at, len) in &[(12i64, 5), (30, 3)] {
             let x = (x0 + at) as f64;
-            let top = feet(x) + 3.0 - l.h;
+            let top = feet(x) + 1.0 - l.h;
             for k in 1..=len {
                 let lean = -(k as f64 * 0.5).round();
                 dot(d, x + lean, top - k as f64, P::COAT_R[3]);
@@ -484,7 +486,9 @@ impl Game {
         }
         // the kite, set down in the leaves
         let k = &ch.kite;
-        if k.state == KiteState::Dropped {
+        let laid = k.state == KiteState::Dropped && k.moving.is_none();
+        let theirs = w.release.is_some_and(|t| t < wood::RISE_AT); // still there while they kneel by it
+        if laid || theirs {
             let (sx, sy) = to_screen(k.x - 4.0, k.y - 1.0);
             let c = self.sprite(Sprite::Prop(Prop::KiteFlat));
             d.push(Draw::Sprite { sprite: Sprite::Prop(Prop::KiteFlat), x: sx, y: sy, w: c.w * s, h: c.h * s, alpha: 255 });
@@ -694,7 +698,7 @@ impl Game {
         let k = &ch.kite;
         let carried = ch.act == Act::Past && !ch.kite_up;
         let string_held = !carried || ch.launch.is_some_and(|lt| lt > chapter::HANDED);
-        if !carried && k.z > 2.0 && k.state != KiteState::Away && k.state != KiteState::Caught {
+        if !carried && k.z > 2.0 && !matches!(k.state, KiteState::Away | KiteState::Caught | KiteState::Snagged | KiteState::Carried | KiteState::Dropped) {
             // the kite's shadow, cast toward the lower right like the trees'
             let (sx, sy) = to_screen(k.x + k.z * 0.5 - 2.0, k.y + k.z * 0.22 - 1.0);
             let a = (150.0 * (1.0 - k.z / 140.0).max(0.35)) as u8;
@@ -738,6 +742,12 @@ impl Game {
                 }
             }
         }
+        if ch.num == 1 && k.state == KiteState::Dropped && k.moving.is_none() {
+            // set down beside them in the grass, at the last of the opening (the wood
+            // draws its own)
+            let (sx, sy) = to_screen(k.x - 4.0, k.y - 1.0);
+            d.push(big(self, Sprite::Prop(Prop::KiteFlat), sx, sy));
+        }
         if k.state == KiteState::Resting {
             let (sx, sy) = to_screen(k.x - 4.0, k.y - 1.0);
             d.push(big(self, Sprite::Prop(Prop::KiteFlat), sx, sy));
@@ -770,12 +780,13 @@ impl Game {
         if matches!(ch.act, Act::Past | Act::Cut) {
             let c = &ch.companion;
             let cy = c.y - BESIDE;
-            let lying = c.lying_down();
+            let lying = c.lying_down() || ch.boost;
             let sh = Sprite::Shadow(if lying { 2 } else { 0 });
             let shc = self.sprite(sh);
             let (sx, sy) = to_screen(c.x + if lying { 2.0 } else { 0.5 }, cy + 0.5);
             d.push(Draw::Sprite { sprite: sh, x: sx - shc.w * s / 2, y: sy - shc.h * s / 2, w: shc.w * s, h: shc.h * s, alpha: 255 });
-            let (pose, fi) = c.frame();
+            // down on their hands and knees under the pine, for him to climb on
+            let (pose, fi) = if ch.boost { (Pose::Stoop, 0) } else { c.frame() };
             let (ax, ay) = to_screen(c.x - sprites::ADULT_ANCHOR.0, cy - sprites::ADULT_ANCHOR.1);
             d.push(big(self, Sprite::Adult(c.facing_right, self.light_at(c.x, cy), pose, fi), ax, ay));
         }
@@ -804,6 +815,16 @@ impl Game {
                 let ph = ((t * 3.0) as i64).rem_euclid(3) as f64;
                 px(P::MIST)(&mut d, to_screen(gx - 3.0 - (ph == 0.0) as i32 as f64, gy + 1.0));
                 px(P::MIST)(&mut d, to_screen(gx + 3.0 + (ph == 1.0) as i32 as f64, gy + 1.0));
+            }
+            if let Some(rt) = ch.wood.as_ref().and_then(|w| w.release).filter(|&rt| rt >= wood::RISE_AT && rt < wood::RISE_AT + wood::LIFT) {
+                // they take it up off the ground, into their arms
+                let u = chapter::smooth01((rt - wood::RISE_AT) / wood::LIFT);
+                let dir = if right { 1.0 } else { -1.0 };
+                let (fx, fy) = (ch.kite.x, ch.kite.y);
+                let (tx, ty) = (gx + dir * 3.0, gy - 10.0);
+                let (sx, sy) = to_screen((fx + (tx - fx) * u - 3.0).round(), (fy + (ty - fy) * u - 4.0).round());
+                let c = self.sprite(Sprite::Prop(Prop::KiteHeld));
+                d.push(Draw::Sprite { sprite: Sprite::Prop(Prop::KiteHeld), x: sx, y: sy, w: c.w * s, h: c.h * s, alpha });
             }
             if ch.ghost_has_kite() {
                 // at the last, the kite in their arms, going with them
@@ -841,7 +862,8 @@ impl Game {
         let (pose, fi) = p.frame();
         let (bx, by) = to_screen(p.x - sprites::ANCHOR.0, p.y - p.z + p.wade - sprites::ANCHOR.1);
         let light = self.light_at(p.x, p.y);
-        let held_kite = k.state == KiteState::Carried;
+        let arriving = k.moving.filter(|m| !m.to_ground);
+        let held_kite = k.state == KiteState::Carried && arriving.is_none();
         let dir = if p.facing_right { 1.0 } else { -1.0 };
         let (kx, ky) = (p.x + dir * 3.0, p.y - p.z - 8.0); // in his arms, against his chest
         if held_kite {
@@ -867,6 +889,30 @@ impl Game {
             let (sx, sy) = to_screen(kx - 3.0, ky - 4.0);
             d.push(big(self, Sprite::Prop(Prop::KiteHeld), sx, sy));
         }
+        // the kite on its way: down the string into his arms, up off the ground, or laid
+        // down from his arms onto the ground
+        if let Some(m) = k.moving {
+            let u = m.u();
+            let to = if m.to_ground { (k.x, k.y) } else { (kx, ky) };
+            let (mx, my) = (m.from.0 + (to.0 - m.from.0) * u, m.from.1 + (to.1 - m.from.1) * u);
+            if m.sky && u < 0.6 {
+                // still a kite on the air, coming down its string to his hands
+                let (hx, hy) = Chapter::hand(p);
+                let pts: Vec<(f64, f64)> = (0..=12)
+                    .map(|i| {
+                        let v = i as f64 / 12.0;
+                        (hx + (mx - hx) * v, hy + (my + 3.0 - hy) * v + 3.0 * v * (1.0 - v))
+                    })
+                    .collect();
+                pixel_line(&mut d, &pts, P::FLOWER);
+                let tilt = (k.flutter * 1.4).round().clamp(-1.0, 1.0) as i32;
+                let (sx, sy) = to_screen((mx - 5.0).round(), (my - 5.0).round());
+                d.push(big(self, Sprite::Prop(Prop::Kite(tilt, true)), sx, sy));
+            } else {
+                let (sx, sy) = to_screen((mx - 3.0).round(), (my - 4.0).round());
+                d.push(big(self, Sprite::Prop(Prop::KiteHeld), sx, sy));
+            }
+        }
         if ch.act == Act::Present && !p.carrying && p.kneel == 0.0 && p.wade == 0.0 {
             // all that is left in his hand: a short end of string
             let (hx, hy) = Chapter::hand(p);
@@ -881,34 +927,59 @@ impl Game {
                 .collect();
             pixel_line(&mut d, &pts, P::SHOE_R[2]);
         }
-        if let Some((hint, hx, hy)) = ch.hint(&self.world, p) {
+        if let Some(cue) = ch.hint(&self.world, p) {
             if (t * 0.8).fract() < 0.78 {
-                // no words: a small picture says what can be done
+                // no words: a small picture says what can be done, and an arrow bobs over
+                // the thing it is about
                 const ARROW: [&str; 5] = ["#..", "##.", "###", "##.", "#.."];
                 const KEY_C: [&str; 9] = ["#######", "#.....#", "#..##.#", "#.#...#", "#.#...#", "#.#...#", "#..##.#", "#.....#", "#######"];
-                const KEY: [&str; 9] = ["#######", "#.....#", "#.###.#", "#.#...#", "#.##..#", "#.#...#", "#.###.#", "#.....#", "#######"];
+                const KEY_E: [&str; 9] = ["#######", "#.....#", "#.###.#", "#.#...#", "#.##..#", "#.#...#", "#.###.#", "#.....#", "#######"];
                 const SPACE: [&str; 5] = ["#############", "#...........#", "#...........#", "#.#.......#.#", "#############"];
-                let stamp = |d: &mut Vec<Draw>, rows: &[&str], cx: f64, cy: f64, flip: bool| {
-                    let w = rows[0].len() as f64;
-                    let (x0, y0) = ((cx - (w / 2.0).floor()).round(), (cy - rows.len() as f64).round());
-                    for (j, row) in rows.iter().enumerate() {
-                        for (i, ch) in row.chars().enumerate() {
-                            if ch == '#' {
-                                let i = if flip { w as usize - 1 - i } else { i };
-                                px(P::FLOWER)(d, to_screen(x0 + i as f64, y0 + j as f64));
+                // what the key does: lie down, take up, set down, jump up and over
+                const LIE: [&str; 3] = ["##.......", "##.######", "...######"];
+                const UP: [&str; 6] = ["..#..", ".###.", "#.#.#", "..#..", "..#..", "..#.."];
+                const DOWN: [&str; 6] = ["..#..", "..#..", "..#..", "#.#.#", ".###.", "..#.."];
+                const HOP: [&str; 5] = ["..###..", ".#...#.", "#.....#", "#.....#", "......."];
+                const MARK: [&str; 3] = ["#####", ".###.", "..#.."];
+                // a row of pictures side by side, centred on cx, standing on cy, each drawn
+                // over a dark shadow so it reads on sunlit grass and in the dark wood alike
+                let stamp = |d: &mut Vec<Draw>, parts: &[(&[&str], bool)], cx: f64, cy: f64| {
+                    let gap = 2.0;
+                    let total: f64 = parts.iter().map(|(r, _)| r[0].len() as f64).sum::<f64>() + gap * (parts.len() as f64 - 1.0);
+                    let mut x0 = (cx - (total / 2.0).floor()).round();
+                    for &(rows, flip) in parts {
+                        let w = rows[0].len();
+                        let y0 = (cy - rows.len() as f64).round();
+                        for (shade, off) in [(P::INK, 1.0), (P::FLOWER, 0.0)] {
+                            for (j, row) in rows.iter().enumerate() {
+                                for (i, c) in row.chars().enumerate() {
+                                    if c == '#' {
+                                        let i = if flip { w - 1 - i } else { i };
+                                        px(shade)(d, to_screen(x0 + i as f64 + off, y0 + j as f64 + off));
+                                    }
+                                }
                             }
                         }
+                        x0 += w as f64 + gap;
                     }
                 };
-                match hint {
+                let (hx, hy) = (cue.x, cue.y);
+                match cue.hint {
                     Hint::Walk => {
-                        stamp(&mut d, &ARROW, hx + 5.0, hy, false);
-                        stamp(&mut d, &ARROW, hx - 5.0, hy, true);
+                        stamp(&mut d, &[(&ARROW, true), (&ARROW, false)], hx, hy);
                     }
-                    Hint::Toward(dir) => stamp(&mut d, &ARROW, hx + 5.0 * dir as f64, hy, dir < 0),
-                    Hint::Rest => stamp(&mut d, &KEY_C, hx, hy, false),
-                    Hint::Act => stamp(&mut d, &KEY, hx, hy, false),
-                    Hint::Jump => stamp(&mut d, &SPACE, hx, hy, false),
+                    Hint::Toward(dir) => {
+                        // two arrows, pointing on the way
+                        stamp(&mut d, &[(&ARROW, dir < 0), (&ARROW, dir < 0)], hx + 3.0 * dir as f64, hy);
+                    }
+                    Hint::Rest => stamp(&mut d, &[(&KEY_C, false), (&LIE, false)], hx, hy),
+                    Hint::Take => stamp(&mut d, &[(&KEY_E, false), (&UP, false)], hx, hy),
+                    Hint::Put => stamp(&mut d, &[(&KEY_E, false), (&DOWN, false)], hx, hy),
+                    Hint::Jump => stamp(&mut d, &[(&SPACE, false), (&HOP, false)], hx, hy),
+                }
+                if let Some((mx, my)) = cue.mark {
+                    let bob = ((t * 3.0).sin() * 1.5).round();
+                    stamp(&mut d, &[(&MARK, false)], mx, my + bob);
                 }
             }
         }

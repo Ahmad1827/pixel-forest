@@ -32,6 +32,7 @@ pub const JUMP_H: f64 = JUMP_V * JUMP_V / (2.0 * GRAVITY);
 /// A ledge this low he just steps up onto; anything higher stops him.
 pub const STEP_UP: f64 = 3.5;
 pub const KNEEL_TIME: f64 = 0.34; // crouching down to pick something up or put it down
+pub const CLAMBER_TIME: f64 = 0.42; // on his knees on top of something he has climbed, getting up
 
 const LIE_SEQ: [Pose; 5] = [Pose::Stand, Pose::Crouch, Pose::Sit, Pose::Recline, Pose::Lie];
 const LAST: usize = LIE_SEQ.len() - 1;
@@ -87,6 +88,10 @@ pub struct Player {
     pub carrying: bool,
     pub kneel: f64, // > 0 while crouched to pick up / put down
     pub reach: f64, // > 0 while reaching up after something
+    /// in a jump up at something high (a trunk): arms up for the edge
+    pub climb: bool,
+    /// > 0 while pulling himself up onto it, on his knees
+    pub clamber: f64,
     pub wade: f64,  // how deep his feet are in water (drawn lower)
     /// a jump aimed at a stepping stone: no steering in the air, a clean stop on landing
     pub guided: bool,
@@ -124,6 +129,8 @@ impl Player {
             carrying: false,
             kneel: 0.0,
             reach: 0.0,
+            climb: false,
+            clamber: 0.0,
             wade: 0.0,
             guided: false,
             pace: 1.0,
@@ -166,9 +173,10 @@ impl Player {
         self.steps.clear();
         self.events.clear();
         let mut want = keys_dx;
-        if self.kneel > 0.0 || self.reach > 0.0 {
+        if self.kneel > 0.0 || self.reach > 0.0 || self.clamber > 0.0 {
             self.kneel = (self.kneel - dt).max(0.0);
             self.reach = (self.reach - dt).max(0.0);
+            self.clamber = (self.clamber - dt).max(0.0);
             want = 0;
             jump_pressed = false;
         }
@@ -305,6 +313,14 @@ impl Player {
                         self.vx = 0.0;
                         self.guided = false;
                     }
+                    if self.climb {
+                        // up on top: a moment on his knees, pulling himself up
+                        if floor > 5.0 {
+                            self.clamber = CLAMBER_TIME;
+                            self.vx = 0.0;
+                        }
+                        self.climb = false;
+                    }
                 }
             }
             Jump::Land if self.jump_t >= LAND_TIME => self.jump = None,
@@ -340,8 +356,14 @@ impl Player {
         if self.kneel > 0.0 {
             return (Pose::Crouch, 0);
         }
+        if self.clamber > 0.0 {
+            return (Pose::Crouch, 0);
+        }
         if self.reach > 0.0 {
             return (Pose::Reach, (self.t / 0.22) as usize % 2);
+        }
+        if self.climb && self.jump == Some(Jump::Air) && self.vz < 20.0 {
+            return (Pose::Reach, 0); // arms up for the top of it
         }
         if self.carrying && self.hug_kite {
             return match self.state {

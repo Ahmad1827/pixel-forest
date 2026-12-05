@@ -26,6 +26,9 @@ fn main() {
     // PF_ON=1 plays on from the meadow into the wood
     let on = std::env::var("PF_ON").as_deref() == Ok("1");
     let mut num_was = num;
+    // PF_HINTS=1 logs each new hint, and writes a picture of it to shots/hint_*.png
+    let hints = std::env::var("PF_HINTS").as_deref() == Ok("1");
+    let mut hint_was = None;
     let done = |g: &Game| g.chapter.ended && (!on || g.chapter.num == 2);
     while !done(&game) && game.t < 600.0 {
         game.t += dt;
@@ -35,6 +38,18 @@ fn main() {
         if game.chapter.num != num_was {
             println!("frame {frames}: chapter {} begins", game.chapter.num);
             num_was = game.chapter.num;
+        }
+        if hints {
+            let h = game.chapter.hint(&game.world, &game.player).map(|c| (c.hint, c.mark.is_some()));
+            if h != hint_was {
+                if let Some((hint, mark)) = h {
+                    println!("{:7.2}s  hint {hint:?}{}  (x {:.1})", game.t, if mark { " +mark" } else { "" }, game.player.x);
+                    game.render_layers();
+                    let f = game.compose(ww, wh);
+                    game.paint(&f, ww, wh).save_png(&format!("shots/hint_{:07.2}_{hint:?}.png", game.t));
+                }
+                hint_was = h;
+            }
         }
         if bench {
             let t0 = std::time::Instant::now();

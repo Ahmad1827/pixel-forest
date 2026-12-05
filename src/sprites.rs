@@ -482,6 +482,28 @@ fn adult_crouch() -> Canvas {
     s
 }
 
+/// On hands and knees, facing right: the back flat and level, eight rows above the
+/// ground, for him to stand on.
+fn adult_stoop() -> Canvas {
+    let mut s = Canvas::new(BOY_W, ADULT_H);
+    rect(&mut s, 2, 13, 10, 1, P::COAT); // the back, flat
+    rect(&mut s, 2, 14, 11, 2, P::COAT_DARK);
+    rect(&mut s, 2, 14, 3, 2, P::PANTS); // the hips
+    rect(&mut s, 11, 12, 2, 2, P::COAT); // the shoulders, a little higher
+    // the head hanging forward and low, below the shoulders, looking at the grass
+    rect(&mut s, 13, 14, 3, 3, P::SKIN);
+    rect(&mut s, 13, 13, 3, 1, P::HAIR_LIGHT);
+    rect(&mut s, 13, 14, 1, 3, P::HAIR_LIGHT);
+    s.set(16, 15, P::HAIR_LIGHT); // hair falling forward
+    rect(&mut s, 12, 16, 1, 5, P::COAT_DARK); // arm, straight down
+    rect(&mut s, 12, 21, 2, 1, P::SKIN); // hand flat on the grass
+    rect(&mut s, 2, 16, 2, 3, P::PANTS); // thigh, down to the knee
+    rect(&mut s, 2, 19, 2, 2, P::PANTS_DARK);
+    rect(&mut s, 0, 21, 4, 1, P::PANTS_DARK); // shin along the ground
+    s.set(0, 20, P::SHOE);
+    s
+}
+
 fn adult_sit() -> Canvas {
     let mut s = Canvas::new(BOY_W, ADULT_H);
     head(&mut s, 6, 10, P::HAIR_LIGHT, true);
@@ -550,6 +572,8 @@ pub enum Pose {
     HoldStand,
     /// on tiptoe, both arms stretched up after something
     Reach,
+    /// (the other one) down on hands and knees, back flat, for him to climb on
+    Stoop,
 }
 
 pub const POSES: [Pose; 15] = [
@@ -570,7 +594,7 @@ pub const POSES: [Pose; 15] = [
     Pose::Reach,
 ];
 /// The poses the other one has.
-pub const ADULT_POSES: [Pose; 6] = [Pose::Walk, Pose::Stand, Pose::Crouch, Pose::Sit, Pose::Recline, Pose::Lie];
+pub const ADULT_POSES: [Pose; 7] = [Pose::Walk, Pose::Stand, Pose::Crouch, Pose::Sit, Pose::Recline, Pose::Lie, Pose::Stoop];
 
 /// Frames for one facing direction and light: pose -> list of canvases (feet at the anchor).
 pub type BoyFrames = HashMap<Pose, Vec<Canvas>>;
@@ -633,6 +657,7 @@ pub fn build_adult() -> Vec<BoyFrames> {
     let stand = |b| figure(&ADULT, 0, (0, 0, 0, 0), (0, -1, 0, 0), (0, 5), (-1, 5), b);
     right.insert(Pose::Stand, vec![stand(0), stand(1)]);
     right.insert(Pose::Crouch, vec![adult_crouch()]);
+    right.insert(Pose::Stoop, vec![adult_stoop()]);
     right.insert(Pose::Sit, vec![adult_sit()]);
     right.insert(Pose::Recline, vec![adult_recline()]);
     right.insert(Pose::Lie, vec![adult_lie(0), adult_lie(1)]);
