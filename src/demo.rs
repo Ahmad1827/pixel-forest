@@ -41,13 +41,7 @@ enum Wood {
     ToTheString,
     OffTheTrunk,
     IntoTheDark,
-    SetTheLightDown,
-    PushInTheLight,
-    FetchTheLight,
-    ToTheStream,
-    TryTheStream,
-    CallTheWind,
-    FlyIt,
+    OverTheStream,
     OnThroughTheDark,
     ToTheRavine,
     LetItGo,
@@ -62,9 +56,6 @@ pub struct Autopilot {
     wood: Wood,
     /// under the kite in the pine, he has tried a jump from the ground
     tried: bool,
-    /// pushing in the dark: where the boulder was, and how long it has not moved
-    bx: f64,
-    still: f64,
     since: f64,
     last_t: f64,
     seen: Vec<&'static str>,
@@ -80,7 +71,7 @@ impl Default for Autopilot {
 
 impl Autopilot {
     pub fn new() -> Self {
-        Autopilot { step: Step::Past, wood: Wood::Arrive, tried: false, bx: 0.0, still: 0.0, since: 0.0, last_t: 0.0, seen: Vec::new(), shot: None, log: Vec::new() }
+        Autopilot { step: Step::Past, wood: Wood::Arrive, tried: false, since: 0.0, last_t: 0.0, seen: Vec::new(), shot: None, log: Vec::new() }
     }
 
     fn to(&mut self, s: Wood, t: f64) {
@@ -249,88 +240,28 @@ impl Autopilot {
                 (if self.since > 3.0 { 1 } else { 0 }, false, false)
             }
             Wood::IntoTheDark => {
-                // on into the dark with the kite, to the boulder across the path
-                let b = w.boulders[2];
+                // on into the dark with the kite, to the great boulder: they go to it and
+                // push it on while he keeps the light close behind them
+                let b = w.boulders[crate::wood::DARK_I];
                 if p.x > w.dark.0 + 30.0 {
                     self.snap("w12_the_kite_is_the_light");
                 }
+                if w.comp_pushing && self.since > 1.0 {
+                    self.snap("w13_they_push_it");
+                }
                 if b.sunk {
-                    self.to(Wood::ToTheStream, t);
+                    self.snap("w14_into_the_stream");
+                    self.to(Wood::OverTheStream, t);
                     return (0, false, false);
                 }
-                if ch.held_kite && p.x > b.x - b.half - 2.0 && p.vx.abs() < 1.0 {
-                    self.snap("w13_a_boulder_in_the_dark");
-                    self.to(Wood::SetTheLightDown, t);
-                    return (0, false, false);
-                }
-                (1, false, false)
+                (if p.x < b.x - b.half - 14.0 { 1 } else { 0 }, false, false)
             }
-            Wood::SetTheLightDown => {
-                if !ch.held_kite && p.kneel == 0.0 {
-                    self.to(Wood::PushInTheLight, t);
-                    return (0, false, false);
-                }
-                (0, false, grounded && self.since > 0.4)
-            }
-            Wood::PushInTheLight => {
-                // as far as the kite's light reaches
-                let b = w.boulders[2];
-                if p.pushing && self.since > 0.5 {
-                    self.snap("w14_pushing_in_the_light");
-                }
-                // (the boulder has not moved for a while: as far as the light goes)
-                self.still = if (b.x - self.bx).abs() < 1e-6 { self.still + 1.0 / 60.0 } else { 0.0 };
-                self.bx = b.x;
-                if b.sunk || self.since > 1.0 && self.still > 0.6 {
-                    self.to(Wood::FetchTheLight, t);
-                    return (0, false, false);
-                }
-                (1, false, false)
-            }
-            Wood::FetchTheLight => {
-                if ch.held_kite {
-                    self.to(Wood::IntoTheDark, t);
-                    return (0, false, false);
-                }
-                let dx = toward(ch.kite.x);
-                (dx, false, dx == 0 && grounded && p.kneel == 0.0 && self.since > 0.3)
-            }
-            Wood::ToTheStream => {
-                if !ch.held_kite {
-                    let dx = toward(ch.kite.x);
-                    return (dx, false, dx == 0 && grounded && p.kneel == 0.0);
-                }
-                if edge && p.x > w.stream.0 - 8.0 {
-                    self.snap("w15_the_boulder_in_the_stream");
-                    self.to(Wood::TryTheStream, t);
-                    return (0, true, false); // a jump: not with his arms full
-                }
-                (1, false, false)
-            }
-            Wood::TryTheStream => {
-                if self.since > 2.0 {
-                    self.snap("w13_cannot_jump_holding_it");
-                    self.to(Wood::CallTheWind, t);
-                }
-                (0, false, false)
-            }
-            Wood::CallTheWind => {
-                if g.chapter.gust > 0.5 {
-                    self.snap("w14_the_wind_comes");
-                }
-                if ch.kite.state == crate::chapter::KiteState::Held {
-                    self.to(Wood::FlyIt, t);
-                }
-                (0, false, false)
-            }
-            Wood::FlyIt => {
-                if self.since > 2.5 {
-                    self.snap("w15_flying_it_again");
-                }
-                if p.x > w.stream.1 + 4.0 && p.jump.is_none() {
+            Wood::OverTheStream => {
+                if p.x > w.stream.1 + 4.0 && self.since > 1.0 {
+                    self.snap("w15_over_with_it");
                     self.to(Wood::OnThroughTheDark, t);
                 }
-                (if self.since > 3.0 { 1 } else { 0 }, edge && self.since > 3.0, false)
+                (if self.since > 1.0 { 1 } else { 0 }, false, false)
             }
             Wood::OnThroughTheDark => {
                 if ch.held_kite && self.since > 1.0 {
@@ -422,7 +353,7 @@ impl Autopilot {
         let (dx, jump, act) = if wood { self.steer_wood(g) } else { self.steer(g) };
         let p = &g.player;
         let rests = if wood {
-            matches!(self.wood, Wood::CallTheWind)
+            false // nothing in the wood needs him to lie down
         } else {
             matches!(
                 self.step,

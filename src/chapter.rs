@@ -809,6 +809,8 @@ impl Chapter {
             let down = !self.boost && player.z < 0.5 && player.jump.is_none() && player.kneel == 0.0;
             if down && self.cry.is_none() {
                 self.cry = Some(0.0);
+                // he turns away from them, to the kite, sets it down and sits
+                player.facing_right = true;
                 if self.held_kite {
                     self.drop_kite(player, world);
                 }
@@ -854,7 +856,7 @@ impl Chapter {
             }
         } else if crying {
             // over to him, slowly, once he has sat down; then down on their knees by him
-            let to = player.x - 6.0;
+            let to = player.x - 7.0;
             if self.cry.is_some_and(|t| t < 1.2) || (to - c.x).abs() < 1.0 || comfort {
                 0
             } else {
@@ -875,7 +877,7 @@ impl Chapter {
         if !self.resting && !settling || !self.kite_up {
             c.idle = 0.0; // standing with him while he plays
         }
-        if comfort && (player.x - 6.0 - c.x).abs() < 1.5 {
+        if comfort && (player.x - 7.0 - c.x).abs() < 1.5 {
             c.kneel = 0.2; // on their knees beside him
         }
         c.update(dt, dx, world, false);

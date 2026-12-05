@@ -15,25 +15,21 @@
 //!   this side of the creek, only its own stepping stones: the last one can be lifted
 //!   out from the bank (and then the creek cannot be crossed back);
 //! * the kite, snagged in a dead tree over the trunk, its string hanging down: out of
-//!   reach from anywhere but the top of the trunk.
-//!
-//! Boulders only go downhill: the path slopes down, and they are too heavy to push up
-//! it. He pushes with both hands, so not with anything in his arms. He holds it again. While he does, the light is warm, the old music comes back
-//!   softly, and the other one walks beside him;
+//!   reach from anywhere but the top of the trunk. He holds it again. While he does, the
+//!   light is warm, the old music comes back softly, and the other one walks beside him;
 //! * the dark: a long stretch with no light, which he will not walk into. Holding the
-//!   kite he can: it is the only light there is. A boulder lies across the path in
-//!   there, and he cannot push it with the kite in his arms: he sets the kite down,
-//!   pushes as far as its light reaches, fetches the kite, sets it down further on, and
-//!   pushes again, until the boulder goes into the stream. Then the stream he has to
-//!   jump, and he cannot with his arms full; setting the kite down leaves him in the
-//!   dark. Where the trees open and the wind comes through, he lies down beside it and
-//!   the wind lifts it on its string: he flies it again, as he did with them, and with
-//!   his hands free he can jump. Where the trees close in, it comes down into his arms;
+//!   kite he can: it is the only light there is. A great boulder lies across the path in
+//!   there, before a stream he cannot jump with his arms full, and it is too big for
+//!   him. The other one goes to it and pushes it on, as long as he keeps the light near
+//!   them, until it goes into the stream and fills it, and he carries the kite over;
 //! * a narrow ravine on the far side: an easy jump, but not with his arms full. He can
 //!   set the kite down at the edge (the other one kneels beside it, and stays) and pick
 //!   it up again as often as he likes. Only when he jumps across without it is it
 //!   gone: he turns back, and the other one takes it up into their arms, looks at him,
 //!   then walks slowly to the edge and down into the ravine with it, fading as they go.
+//!
+//! Boulders only go downhill: the path slopes down, and they are too heavy to push up
+//! it. He pushes with both hands, so not with anything in his arms.
 //!
 //! The pace is slow, and nothing is timed tightly: the puzzles are in what to do, and in
 //! what order.
@@ -69,18 +65,24 @@ const KITE_Z: f64 = 76.0;
 /// the path before the trunk, one in the dark (placed from the creek and the stream).
 const CREEK_BOULDER: (f64, f64, f64) = (-34.0, 5.5, 10.0);
 const TRUNK_BOULDER: (f64, f64, f64) = (TRUNK.0 - 80.0, 6.0, 12.0);
-const DARK_BOULDER: (f64, f64, f64) = (-48.0, 6.0, 12.0);
+/// (the one in the dark is a great one: too big for him, not for the two of them)
+const DARK_BOULDER: (f64, f64, f64) = (-56.0, 10.0, 16.0);
+pub const DARK_I: usize = 2;
+/// Pushing, his hands are on the boulder this far in front of him (theirs, further).
+const PUSH_GAP: f64 = 3.5;
+const THEIR_GAP: f64 = 3.5;
+/// They push it only while he keeps the light this near the boulder.
+const LIGHT_NEAR: f64 = 30.0;
 /// How fast a boulder goes when he pushes it.
 const PUSH_SPEED: f64 = 10.0;
 /// He reaches this far above his feet.
 const REACH: f64 = 15.0;
 /// The stretch with no light but the kite's.
 pub const DARK: (f64, f64) = (AT + 700.0, AT + 1010.0);
-/// In the dark, a stream to jump, and before it a gap in the trees where the wind
-/// comes through: from here to a little past the stream it blows.
+/// In the dark, a stream: a hop, but not with his arms full, and narrow enough for the
+/// great boulder to fill.
 pub const STREAM_X: f64 = AT + 862.0;
-const STREAM_HALF: f64 = 10.0;
-pub const WINDY: (f64, f64) = (AT + 790.0, AT + 900.0);
+const STREAM_HALF: f64 = 7.0;
 /// The ravine at the far side: narrow enough to jump.
 pub const RAVINE_X: f64 = AT + 1090.0;
 const RAVINE_HALF: f64 = 10.0;
@@ -90,8 +92,6 @@ const CLOSE_AT: f64 = AT + 1340.0;
 const SHAFTS: [(f64, f64); 5] = [(AT + 20.0, 70.0), (AT + 360.0, 80.0), (AT + 590.0, 56.0), (AT + 1092.0, 50.0), (AT + 1215.0, 60.0)];
 /// The light around the kite, in world pixels.
 pub const KITE_LIGHT: f64 = 60.0;
-/// Lying still this long by the kite where the wind comes through, it lifts.
-const CALL_WIND: f64 = 3.2;
 /// Letting go, in seconds after he lands on the far side without it: he turns and
 /// watches (and cannot move), they stand up with it, and then they are gone.
 pub(crate) const RISE_AT: f64 = 1.6;
@@ -136,13 +136,13 @@ pub struct Wood {
     pub ravine: (f64, f64),
     /// he has come to the trunk (and so knows a stone is wanted there)
     pub seen_trunk: bool,
-    /// seconds lying still beside the kite where the wind comes through
-    calm: f64,
     /// 0..1: the other one walking beside him while he has the kite
     pub company: f64,
     comp_x: f64,
     comp_y: f64,
     comp_walking: bool,
+    /// they lean into the great boulder in the dark, pushing it
+    pub comp_pushing: bool,
     comp_right: bool,
     comp_dist: f64,
     /// which side of him they keep (-1 behind a walker going right), and how long he has
@@ -171,8 +171,8 @@ pub fn extend(shape: &mut Shape, seed: i64) {
         (mid, plain.path_y(mid), 34.0),
         (mid, plain.path_y(mid) + 40.0, 40.0),
         (RAVINE_X, plain.path_y(RAVINE_X) + 36.0, 34.0),
-        // the gap in the trees where the wind gets in
-        ((WINDY.0 + STREAM_X) / 2.0, plain.path_y(AT + 820.0) - 30.0, 34.0),
+        // a little clearing in the dark, by the stream
+        (STREAM_X - 37.0, plain.path_y(AT + 820.0) - 30.0, 34.0),
     ]);
     shape.shafts = SHAFTS.to_vec();
     shape.dark = Some(DARK);
@@ -259,11 +259,11 @@ pub fn begin(world: &World, player: &Player) -> Chapter {
         stream,
         ravine: crate::chapter::crossing(world, RAVINE_X),
         seen_trunk: false,
-        calm: 0.0,
         company: 0.0,
         comp_x: player.x,
         comp_y: player.y,
         comp_walking: false,
+        comp_pushing: false,
         comp_right: true,
         comp_dist: 0.0,
         comp_side: -1.0,
@@ -340,7 +340,9 @@ impl Chapter {
             return;
         }
         let trunk = self.w().trunk;
-        let Some(i) = self.w().boulders.iter().position(|b| !b.sunk && player.x < b.x && player.x >= b.x - b.half - 1.2) else {
+        // (not the great one in the dark: that is too big for him)
+        let touching = |(i, b): &(usize, &Boulder)| *i != DARK_I && !b.sunk && player.x < b.x && player.x >= b.x - b.half - PUSH_GAP - 1.0;
+        let Some((i, _)) = self.w().boulders.iter().enumerate().find(touching) else {
             return;
         };
         let b = self.w().boulders[i];
@@ -358,8 +360,22 @@ impl Chapter {
         // not past where the light reaches, in the dark
         step = step.min((reach - (b.x - b.half)).max(0.0));
         player.pushing = true;
+        let step = self.shove(i, step, world);
+        // his hands on it, leaning in: he goes with it
+        let b = self.w().boulders[i];
+        if !b.sunk {
+            player.x = b.x - b.half - PUSH_GAP;
+            player.y = feet_y(world, player.x);
+            player.vx = 0.0;
+        }
+        player.dist += step;
+    }
+
+    /// Move boulder i on downhill by `step` (with any stone on it); over the edge of a
+    /// bank, it tips in and sinks, its top level with the bank. Returns how far it went.
+    fn shove(&mut self, i: usize, step: f64, world: &World) -> f64 {
         if step <= 0.0 {
-            return;
+            return 0.0;
         }
         let w = self.wood.as_mut().expect("the wood");
         let b = &mut w.boulders[i];
@@ -367,10 +383,6 @@ impl Chapter {
         for s in self.stones.iter_mut().filter(|s| s.on == Some(i)) {
             s.x += step;
         }
-        player.x = b.x - b.half - 0.05;
-        player.y = feet_y(world, player.x);
-        player.dist += step;
-        // over the edge of a bank: it tips in and sinks, its top level with the bank
         let front = b.x + b.half;
         if world.water(front + 0.5, feet_y(world, front + 0.5)) > 0.0 {
             let mut edge = b.x;
@@ -386,15 +398,15 @@ impl Chapter {
             self.sounds.push(crate::sound::Sfx::Splash);
             self.sounds.push(crate::sound::Sfx::Stone);
         }
+        step
     }
 
     /// The kite's light, the only light in the dark: (x, y, radius), while he holds it,
-    /// flies it, or where he set it down.
+    /// or where he set it down.
     pub fn kite_light(&self) -> Option<(f64, f64, f64)> {
         let k = &self.kite;
         match k.state {
             KiteState::Carried => Some((k.x, k.y, KITE_LIGHT)),
-            KiteState::Held => Some((k.x - 18.0, k.y + 18.0, KITE_LIGHT * 1.25)), // from above, wider
             KiteState::Dropped => Some((k.x, k.y, KITE_LIGHT * 0.75)),
             _ => None,
         }
@@ -416,12 +428,11 @@ impl Chapter {
         self.num == 2 && self.w().release.is_some_and(|t| t > RISE_AT + LIFT)
     }
 
-    /// The warmth of the wood: a little while he has the kite, more while he flies it,
-    /// and all of it, once, as they go.
+    /// The warmth of the wood: a little while he has the kite (or they keep it), and all
+    /// of it, once, as they go.
     pub(crate) fn wood_warmth(&self) -> f64 {
         let w = self.w();
-        let flying = if self.kite.state == KiteState::Held { 0.5 } else { 0.3 };
-        let held = w.company * flying;
+        let held = w.company * 0.3;
         match w.release {
             Some(t) => held.max(0.85 * smoothstep(0.5, 3.0, t) * (1.0 - smoothstep(2.0, SINK_GONE, w.sink))),
             None => held,
@@ -451,14 +462,14 @@ impl Chapter {
         let toward = player.x >= w.comp_x;
         let (pose, frame, right) = if w.release.is_some_and(|t| t < RISE_AT + LIFT * 0.5) || w.release.is_none() && by_kite && !w.comp_walking {
             (Pose::Crouch, None, self.kite.x >= w.comp_x) // kneeling by the kite
+        } else if w.comp_pushing {
+            (Pose::Push, Some((w.comp_dist / crate::player::STRIDE_PX) as usize), true) // leaning into it
         } else if w.release.is_some() && w.comp_walking {
             (Pose::Walk, Some((w.comp_dist / crate::player::STRIDE_PX) as usize), w.comp_right) // to the edge
         } else if w.release.is_some() {
             (Pose::Stand, None, toward) // standing with it, looking at him
         } else if w.comp_walking {
             (Pose::Walk, Some((w.comp_dist / crate::player::STRIDE_PX) as usize), w.comp_right)
-        } else if self.kite.state == KiteState::Held {
-            (Pose::Stand, None, self.kite.x >= w.comp_x) // watching it fly
         } else {
             (Pose::Stand, None, toward)
         };
@@ -469,7 +480,7 @@ impl Chapter {
     /// and the one who comes with it, the trunk, the ravine.
     pub(crate) fn update_wood(&mut self, dt: f64, prev_x: f64, player: &mut Player, world: &World) {
         let light = self.kite_light();
-        let has_kite = matches!(self.kite.state, KiteState::Carried | KiteState::Held);
+        let has_kite = self.kite.state == KiteState::Carried;
         let left = self.left_at_ravine();
         // wherever he sets the kite down, they kneel by it, on the side away from him
         let dropped = self.kite.state == KiteState::Dropped;
@@ -482,9 +493,6 @@ impl Chapter {
                 k - side * 5.0
             }
         };
-        let kite = (self.kite.x, self.kite.state);
-        let lying = player.state == State::Lying;
-        let windy = player.x > WINDY.0 && player.x < WINDY.1;
         let w = self.wood.as_mut().expect("the wood");
 
         // ---- leaving it: across the ravine without it, he turns back and they go with it
@@ -498,35 +506,6 @@ impl Chapter {
             w.release = Some(t);
             if t < WATCH_GO {
                 player.facing_right = w.comp_x >= player.x;
-            }
-        }
-
-        // ---- the wind in the gap in the trees: lying still by the kite, it comes, and
-        // lifts the kite on its string; away from the gap it drops, and the kite comes down
-        let by_it = kite.1 == KiteState::Dropped && (kite.0 - player.x).abs() < 16.0;
-        if lying && windy && by_it {
-            w.calm += dt;
-        } else {
-            w.calm = (w.calm - dt * 1.5).max(0.0);
-        }
-        let calm = w.calm;
-        if calm > 0.6 {
-            self.gust_peak = self.gust_peak.max(0.35 + 0.5 * smoothstep(0.6, CALL_WIND, calm));
-            self.gust_hold = self.gust_hold.max(0.5);
-        }
-        if calm > CALL_WIND {
-            self.kite.state = KiteState::Held; // up on its string, in his hand
-            self.kite.z = 4.0;
-            self.kite.moving = None;
-            let w = self.wood.as_mut().expect("the wood");
-            w.calm = 0.0;
-        }
-        if self.kite.state == KiteState::Held {
-            if windy || player.jump.is_some() {
-                self.gust_peak = self.gust_peak.max(0.7);
-                self.gust_hold = self.gust_hold.max(0.5);
-            } else if !player.carrying && player.kneel == 0.0 {
-                self.take_kite(player); // the wind gone, it comes down into his arms
             }
         }
 
@@ -567,7 +546,14 @@ impl Chapter {
                 // they come back from a little way off, walking in as they fade in
                 w.comp_x = if on_trunk { trunk.x1 + 50.0 } else { player.x + w.comp_side * COMP_GAP * 3.0 };
             }
-            let to = if dropped {
+            // the great boulder in the dark: with him close behind with the light, they go
+            // to it and push it on
+            let gb = w.boulders[DARK_I];
+            let face = gb.x - gb.half;
+            let theirs = has_kite && !gb.sunk && player.x > face - 60.0 && player.x < gb.x && w.company > 0.5;
+            let to = if theirs {
+                face - THEIR_GAP
+            } else if dropped {
                 kneel_x
             } else if on_trunk {
                 trunk.x1 + 9.0
@@ -590,6 +576,23 @@ impl Chapter {
                 w.comp_dist += step.abs();
                 w.comp_right = d > 0.0;
             }
+            // there, their hands on it: they lean in, and it goes, while the light is near
+            w.comp_pushing = theirs && d.abs() < 1.0;
+            if w.comp_pushing {
+                w.comp_right = true;
+                let room = LIGHT_NEAR - (face - player.x);
+                let step = (PUSH_SPEED * 0.8 * dt).min(room.max(0.0));
+                if step > 0.0 {
+                    w.comp_x += step;
+                    w.comp_dist += step;
+                    w.comp_y = feet_y(world, w.comp_x) - COMP_UP;
+                    self.shove(DARK_I, step, world);
+                }
+            }
+            let w = self.wood.as_mut().expect("the wood");
+            if w.comp_pushing && w.boulders[DARK_I].sunk {
+                w.comp_pushing = false;
+            }
         } else if w.release.is_some_and(|t| t > GO_AT) {
             // slowly to the edge of the ravine, the kite in their arms, and out over it,
             // and down into it
@@ -608,6 +611,7 @@ impl Chapter {
         } else {
             w.comp_walking = false;
         }
+        let w = self.wood.as_mut().expect("the wood");
         w.comp_y = feet_y(world, w.comp_x) - COMP_UP + w.sink;
 
         // ---- the meadow is behind him now: he does not go back out of the trees
@@ -682,10 +686,6 @@ impl Chapter {
             return false;
         }
         let k = &self.kite;
-        if k.state == KiteState::Held {
-            self.take_kite(player); // reeled in, into his arms
-            return true;
-        }
         if k.state == KiteState::Dropped && (k.x - player.x).abs() < 9.0 {
             player.facing_right = k.x >= player.x;
             self.pending = Pending::PickKite;
@@ -732,7 +732,6 @@ impl Chapter {
         let k = &mut self.kite;
         let (sky, dur) = match k.state {
             KiteState::Snagged => (true, 0.9),
-            KiteState::Held => (true, 1.1),
             _ => (false, 0.3),
         };
         let from = if sky { (k.x, k.y - k.z) } else { (k.x, k.y) };
@@ -781,15 +780,6 @@ impl Chapter {
                 if dist.abs() < 0.5 {
                     k.state = KiteState::Snagged;
                 }
-            }
-            KiteState::Held => {
-                // flying on its string a little ahead and above him, as it did on the hill
-                let (tx, ty) = (player.x + 24.0 + (t * 0.7).sin() * 3.0, player.y - 16.0);
-                let tz = 38.0 + (t * 1.3).sin() * 3.0;
-                let e = 1.0 - (-1.6 * dt).exp();
-                k.x += (tx - k.x) * e;
-                k.y += (ty - k.y) * e;
-                k.z += (tz - k.z) * e;
             }
             KiteState::Snagged => {
                 k.z = KITE_Z + (t * 1.1).sin() * 0.6;
@@ -844,16 +834,23 @@ mod tests {
         assert!(tb.h + STONE_H + JUMP_H + REACH < HANG_LOW && TRUNK.2 + JUMP_H + REACH >= HANG_LOW);
         assert!(HANG_X > TRUNK.0 + 6.0 && HANG_X < TRUNK.1 - 6.0);
         assert!(tb.x > xb + 20.0 && tb.x + tb.half < TRUNK.0 - 20.0);
-        // the boulder in the dark lies before the stream, inside the dark
-        let (sa, sb) = ch.w().stream;
-        let db = ch.w().boulders[2];
-        assert!(db.x - db.half > DARK.0 + 40.0 && db.x + db.half < sa - 20.0);
         // the stream in the dark and the ravine: one hop from bank to bank
         for (a, b) in [ch.w().stream, ch.w().ravine] {
             assert!(ch.footing_ahead(&world, a - 1.0, 1.0).is_some_and(|to| to > b), "{a}..{b}");
         }
-        // the stream lies in the dark, with the windy gap before it and past it
-        assert!(DARK.0 < WINDY.0 && WINDY.0 < sa - 30.0 && sb + 15.0 < WINDY.1 && WINDY.1 < DARK.1 - 40.0);
+        // the great boulder in the dark lies before the stream, inside the dark; too big
+        // for him to push, and sunk in the stream it fills it bank to bank
+        let (sa, sb) = ch.w().stream;
+        let db = ch.w().boulders[DARK_I];
+        assert!(db.x - db.half > DARK.0 + 40.0 && db.x + db.half < sa - 20.0);
+        assert!(!ch.dry(&world, (sa + sb) / 2.0));
+        ch.wood.as_mut().unwrap().boulders[DARK_I] = Boulder { x: sa + db.half - 1.0, sunk: true, ..db };
+        let mut x = sa - 2.0;
+        while x < sb + 2.0 {
+            assert!(ch.dry(&world, x), "the great boulder fills the stream ({x:.1})");
+            x += 0.25;
+        }
+        assert!(DARK.0 < sa - 80.0 && sb < DARK.1 - 40.0, "the stream lies in the dark");
         assert!(TRUNK.1 < DARK.0 - 40.0 && DARK.1 < ch.w().ravine.0 - 40.0);
     }
 }

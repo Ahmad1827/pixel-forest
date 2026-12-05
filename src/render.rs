@@ -840,30 +840,24 @@ impl Game {
         let p = &self.player;
         if matches!(ch.act, Act::Past | Act::Cut) {
             let c = &ch.companion;
-            let cy = c.y - BESIDE;
+            // beside him at his own depth while they come to hold him, not up behind him
+            let close = if ch.crying() { 1.0 - ((c.x - p.x).abs() - 7.0).clamp(0.0, 20.0) / 20.0 } else { 0.0 };
+            let cy = c.y - BESIDE * (1.0 - close);
             let lying = c.lying_down() || ch.boost;
             let sh = Sprite::Shadow(if lying { 2 } else { 0 });
             let shc = self.sprite(sh);
             let (sx, sy) = to_screen(c.x + if lying { 2.0 } else { 0.5 }, cy + 0.5);
             d.push(Draw::Sprite { sprite: sh, x: sx - shc.w * s / 2, y: sy - shc.h * s / 2, w: shc.w * s, h: shc.h * s, alpha: 255 });
             // down on their hands and knees under the pine, for him to climb on
-            let (pose, fi) = if ch.boost { (Pose::Stoop, 0) } else { c.frame() };
+            let (pose, fi) = if ch.boost {
+                (Pose::Stoop, 0)
+            } else if ch.comforting() && c.kneel > 0.0 {
+                (Pose::Hold, ((t / 1.6) as usize) % 2) // kneeling, an arm round him
+            } else {
+                c.frame()
+            };
             let (ax, ay) = to_screen(c.x - sprites::ADULT_ANCHOR.0, cy - sprites::ADULT_ANCHOR.1);
             d.push(big(self, Sprite::Adult(c.facing_right, self.light_at(c.x, cy), pose, fi), ax, ay));
-            if ch.comforting() && c.kneel > 0.0 {
-                // an arm round him: from their shoulder over to his back
-                let p = &self.player;
-                let dir = if c.facing_right { 1.0 } else { -1.0 };
-                let side = if c.x < p.x { -1.0 } else { 1.0 };
-                let (sx0, sy0) = (c.x + dir * 2.0, cy - 10.0);
-                let (sx1, sy1) = (p.x + side * 2.0, p.y - 5.5);
-                let n = (sx1 - sx0).abs().ceil().max(1.0) as i64;
-                for i in 0..=n {
-                    let u = i as f64 / n as f64;
-                    let (x, y) = (sx0 + (sx1 - sx0) * u, sy0 + (sy1 - sy0) * u - (u * std::f64::consts::PI).sin());
-                    px(if i == n { P::SKIN } else { P::COAT_DARK })(&mut d, to_screen(x.round(), y.round()));
-                }
-            }
         }
         if let Some((g, level)) = ch.ghost(p) {
             // where he remembers them depends on where he lies: the places remember
@@ -938,10 +932,10 @@ impl Game {
         // slower as the other one holds him
         let crying = ch.crying();
         let cry_t = ch.cry.unwrap_or(0.0);
-        let sob_rate = if ch.comforting() { 1.6 } else { 2.6 };
-        let sob = if crying && (cry_t * sob_rate).fract() < 0.35 { 1.0 } else { 0.0 };
-        let (pose, fi) = if crying && cry_t > 0.5 { (Pose::Sit, 0) } else { p.frame() };
-        let (bx, by) = to_screen(p.x - sprites::ANCHOR.0, p.y - p.z + p.wade - sprites::ANCHOR.1 + sob);
+        let sob_rate = if ch.comforting() { 1.4 } else { 2.4 };
+        let sob = crying && (cry_t * sob_rate).fract() < 0.3;
+        let (pose, fi) = if crying && cry_t > 0.5 { (Pose::Cry, sob as usize) } else { p.frame() };
+        let (bx, by) = to_screen(p.x - sprites::ANCHOR.0, p.y - p.z + p.wade - sprites::ANCHOR.1);
         let light = self.light_at(p.x, p.y);
         let arriving = k.moving.filter(|m| !m.to_ground);
         let held_kite = k.state == KiteState::Carried && arriving.is_none();
@@ -960,12 +954,12 @@ impl Game {
         }
         d.push(big(self, Sprite::Boy(p.facing_right, light, pose, fi), bx, by));
         if crying && cry_t > 0.8 && cry_t < chapter::CRY - 1.5 {
-            // tears, one after another, running down from his eyes
+            // tears dripping from under his hands, one after another
             let dir = if p.facing_right { 1.0 } else { -1.0 };
-            let (ex, ey) = (p.x + dir * 1.5, p.y - 6.5 + sob);
+            let (ex, ey) = (p.x + dir * 3.0, p.y - 5.0 + sob as i32 as f64);
             for k in 0..2 {
-                let u = (cry_t * 0.9 + k as f64 * 0.5).fract();
-                let (tx, ty) = (ex + dir * k as f64, ey + u * 4.0);
+                let u = (cry_t * 0.8 + k as f64 * 0.5).fract();
+                let (tx, ty) = (ex + dir * k as f64 * 0.5, ey + u * 4.0);
                 px([176, 206, 222])(&mut d, to_screen(tx.round(), ty.round()));
             }
         }

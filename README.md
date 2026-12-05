@@ -15,7 +15,7 @@ gust tears it out of his hand and into the pine at the edge of the hilltop, high
 hanging down. No jump reaches it. The other one walks over and gets down on their hands and knees
 under it: climb onto their back, and from there a jump catches the string, and he pulls the kite down
 (it tears on the branches). He sits down in the grass with it and cries; the other one comes over,
-kneels beside him and puts an arm round him, and after a while he gets up. The other one lies back in
+kneels close beside him and puts an arm round his back, and after a while he gets up. The other one lies back in
 the grass; lie down beside them. Everything in the past goes slowly, at a stroll. The picture goes dark, and he wakes alone on the same hilltop, a broken end of string in his hand, the
 kite far off downhill. (In the wood the kite snags just as high, and there is no one to kneel for
 him.) Following it:
@@ -53,14 +53,11 @@ tightly: the puzzles are in what to do, and in what order.
   while he does the light is warm, the old music comes back softly, and the other one walks
   beside him;
 - the dark: a long stretch with no light, which he will not walk into. Holding the kite he can:
-  it is the only light there, a glow around him with the trees just visible beyond it. A boulder
-  lies across the path in there, and he cannot push it with the kite in his arms: he sets the
-  kite down, pushes as far as its light reaches, goes back for it, sets it down further on, and
-  pushes again, until the boulder goes into the stream. Then the stream he has to jump, and he cannot with his arms full; setting the kite down
-  leaves him in the dark. Where the trees open and the wind gets through, he lies down beside it
-  and the wind lifts it on its string: he flies it again, as he did on the hill, with the other
-  one watching, and with his hands free he can jump. Where the trees close in, it comes down
-  into his arms again;
+  it is the only light there, a glow around him with the trees just visible beyond it. A great
+  boulder lies across the path in there, before a stream he cannot jump with his arms full, and it
+  is too big for him. The other one goes to it and leans into it, and pushes it on while he keeps
+  the light close behind them (fall back, and they wait for him), until it tips into the stream
+  and fills it, and he carries the kite over. Nothing in the wood asks him to lie down;
 - a narrow ravine on the far side: an easy jump, but not with his arms full. He can set the kite
   down at the edge (the other one kneels beside it, and stays with it) and pick it up again as
   often as he likes (wherever he sets it down, they kneel by it). Only when he jumps across without
